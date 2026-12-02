@@ -1,0 +1,2 @@
+# FB-77C Store selection
+Selected amaechiu-del/domislink-store provisionally for Store development. domislinkstore remains unclassified; domislink-store.git- README describes TeachMaster education. No deletion or production ownership change authorized. Root manifest originally masked test and type-check failures; remove suppression. Child manifests returned 404 on main; actual build, runtime, D1 migration and deployment ownership remain unverified. Preserve existing PocketBase-dependent startup until a verified replacement is available; target Cloudflare D1/R2. REVIEW only.
