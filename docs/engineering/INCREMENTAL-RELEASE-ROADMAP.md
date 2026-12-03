@@ -1,0 +1,19 @@
+# Approved incremental release roadmap — 2026-12-03
+
+Owner approval: deploy now, connect existing Pay, and release incrementally as development proceeds. This supersedes the requirement to finish all 200 batches before deployment, not security or financial acceptance gates.
+
+## Release sequence
+1. Recover and verify existing Store frontend build; inspect existing Cloudflare deployment ownership before changing configuration.
+2. Deploy catalog-preview release to store.domislink.com using existing infrastructure. Clearly identify demo inventory; checkout disabled.
+3. Connect server-side Store integration to existing pay.domislink.com and sso.domislink.com. Reuse Pay catalog, service identity, idempotency and verified status contracts. Never expose secrets or accept client prices.
+4. Implement persistent catalog, merchant ownership, orders, D1/R2 fulfilment and verified purchase entitlements. Enable checkout only after authenticated sandbox and fulfilment acceptance, with separate explicit approval for live payments.
+5. Continue CA-EXEC001–200 in dependency-ordered batches; independently release accepted increments without waiting for unrelated blockers.
+
+## Release gates
+Build → Test → Commit → Deploy → Verify → Continue. Record exact commit, observed tests, deployment target, health checks and rollback reference. Maximum five repairs per batch. No fabricated evidence. Preserve existing services, no competing repositories or payment engines, no paid infrastructure or unauthorized remote migrations. Stop or roll back failed releases.
+
+## Candidate configuration (unverified)
+Branch review/ca-com0001-0030-store; frontend root apps/web; npm run build; output dist; Node 22.16.0. Confirm lockfile, build, existing hosting type and domain ownership before release. Do not create a competing deployment.
+
+## Current gates
+Authenticated Cloudflare access and actual frontend build verification pending. Store checkout integration not mounted. No deployment or live payment activation verified. Earlier reported local pricing test result requires independent runtime revalidation. Continue independent implementation while deployment access is pending.
