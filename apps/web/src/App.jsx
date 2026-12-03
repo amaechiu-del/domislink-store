@@ -186,7 +186,7 @@ function App() {
     return (
       <article className="product-card" key={product.id}>
         <div className={`product-art art-${product.artwork}`}>
-          {product.badge && <span className="product-badge">{product.badge}</span>}
+          <span className="product-badge">Demo</span>
           <span className="art-mark">{product.mark}</span>
           <span className="art-title">{product.artworkTitle}</span>
           <span className="art-format">{product.format}</span>
@@ -200,7 +200,7 @@ function App() {
           <span className="product-price">{formatPrice(product.price)}</span>
         </div>
         <div className="product-actions">
-          <span className="product-rating"><span aria-hidden="true">★</span> {product.rating}</span>
+          <span className="product-rating">Sample product</span>
           <button className="add-button" type="button" onClick={() => addToCart(product)}>
             Add to cart <span aria-hidden="true">+</span>
           </button>
@@ -213,7 +213,7 @@ function App() {
     <div className="store">
       <div className="announcement">
         <span>Little things, made with love.</span>
-        <span>Instant downloads on every order <span aria-hidden="true">↗</span></span>
+        <span>Preview catalog — purchases unavailable <span aria-hidden="true">↗</span></span>
       </div>
 
       <header className="site-header">
@@ -302,7 +302,7 @@ function App() {
               ))}
               <div className="sidebar-note">
                 <span aria-hidden="true">♡</span>
-                <p>Every purchase supports an independent creator.</p>
+                <p>Illustrative catalog only. Products are not available for purchase.</p>
               </div>
             </aside>
 
@@ -363,13 +363,13 @@ function App() {
                     return (
                       <div className="cart-item" key={item.id}>
                         <div className={`cart-thumb art-${product.artwork}`}><span>{product.mark}</span></div>
-                        <div className="cart-item-copy"><h3>{product.name}</h3><p>{product.category} · Instant download</p><div className="quantity-control"><button type="button" onClick={() => updateQuantity(item.id, -1)} aria-label={`Remove one ${product.name}`}>−</button><span>{item.quantity}</span><button type="button" onClick={() => updateQuantity(item.id, 1)} aria-label={`Add one ${product.name}`}>+</button></div></div>
+                        <div className="cart-item-copy"><h3>{product.name}</h3><p>{product.category} · Demo</p><div className="quantity-control"><button type="button" onClick={() => updateQuantity(item.id, -1)} aria-label={`Remove one ${product.name}`}>−</button><span>{item.quantity}</span><button type="button" onClick={() => updateQuantity(item.id, 1)} aria-label={`Add one ${product.name}`}>+</button></div></div>
                         <span className="cart-item-price">{formatPrice(product.price * item.quantity)}</span>
                       </div>
                     )
                   })}
                 </div>
-                <div className="cart-summary"><div><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div><p>Instant digital delivery · No shipping, just good things.</p><button type="button" className="checkout-button" onClick={() => { setNotice('Checkout is not connected yet. Your cart is saved on this device.'); window.setTimeout(() => setNotice(''), 3500) }}>Continue to checkout <span aria-hidden="true">→</span></button></div>
+                <div className="cart-summary"><div><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div><p>Preview subtotal only. No order or payment will be created.</p><button type="button" className="checkout-button" disabled>Checkout unavailable</button></div>
               </>
             )}
           </section>
