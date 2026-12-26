@@ -16,10 +16,11 @@
     "clean": "rm -rf node_modules apps/*/node_modules apps/*/dist apps/*/build",
     "build:preview": "npm run build --workspace web",
     "test:commerce": "node --test apps/api/commerce/*.test.mjs",
-    "test:pages": "node --test scripts/verify-pages-preview.test.mjs",
-    "build:pages:preview": "npm run build:preview && node scripts/verify-pages-preview.mjs",
+    "test:pages": "node --test scripts/verify-pages-preview.test.mjs scripts/verify-cloudflare-only.test.mjs",
+    "build:pages:preview": "npm run verify:cloudflare-only && npm run build:preview && node scripts/verify-pages-preview.mjs",
     "test:release": "node --test scripts/rehearse-merchant-release.test.mjs",
-    "rehearse:merchant": "node scripts/rehearse-merchant-release.mjs"
+    "rehearse:merchant": "node scripts/rehearse-merchant-release.mjs",
+    "verify:cloudflare-only": "node scripts/verify-cloudflare-only.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
