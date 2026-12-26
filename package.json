@@ -3,19 +3,23 @@
   "version": "0.0.0",
   "private": true,
   "engines": {
-    "node": ">=18.0.0",
+    "node": "^20.19.0 || >=22.12.0",
     "npm": ">=9.0.0"
   },
   "scripts": {
-    "dev": "concurrently --kill-others --raw \"npm run dev --prefix apps/web\" \"npm run dev --prefix apps/api\" \"npm run dev --prefix apps/pocketbase\"",
-    "build": "concurrently --raw \"npm run build --prefix apps/web\" \"npm run build --prefix apps/api\"",
-    "start": "concurrently --kill-others --raw \"npm run start --prefix apps/api\" \"npm run start --prefix apps/pocketbase\"",
-    "lint": "concurrently --raw \"npm run lint --prefix apps/web\" \"npm run lint --prefix apps/api\"",
+    "dev": "npm run dev --workspace web",
+    "build": "npm run build:pages:preview",
+    "start": "npm run preview --workspace web",
+    "lint": "npm run lint --workspace web",
     "type-check": "concurrently --raw \"npm run type-check --prefix apps/web\" \"npm run type-check --prefix apps/api\"",
-    "test": "concurrently --raw \"npm run test --prefix apps/web\" \"npm run test --prefix apps/api\"",
+    "test": "npm run test:commerce && npm run test:pages && npm run test:release",
     "clean": "rm -rf node_modules apps/*/node_modules apps/*/dist apps/*/build",
     "build:preview": "npm run build --workspace web",
-    "test:commerce": "node --test apps/api/commerce/totals.test.mjs"
+    "test:commerce": "node --test apps/api/commerce/*.test.mjs",
+    "test:pages": "node --test scripts/verify-pages-preview.test.mjs",
+    "build:pages:preview": "npm run build:preview && node scripts/verify-pages-preview.mjs",
+    "test:release": "node --test scripts/rehearse-merchant-release.test.mjs",
+    "rehearse:merchant": "node scripts/rehearse-merchant-release.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

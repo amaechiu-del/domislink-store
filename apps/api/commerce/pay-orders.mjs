@@ -1,0 +1,113 @@
+// Call from an authenticated backend with a tenant from verified membership.
+// Pay checkout accepts a single configured product per intent.
+export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, buyerSubject, sandboxCheckout = false }) {
+  if (![tenantId, orderId, sku].every(value => typeof value === 'string' &&
+      value.trim() === value && value.length > 0 && value.length <= 128) ||
+      typeof buyerSubject !== 'string' || !buyerSubject || buyerSubject.length > 255 ||
+      typeof countryCode !== 'string' || !/^[A-Z]{2}$/.test(countryCode)) {
+    throw new Error('invalid_order')
+  }
+
+  // Snapshot the configured price and persist the key before any call to Pay.
+  await db.prepare(`
+    INSERT INTO central_pay_orders (
+      tenant_id, order_id, sku, product_id, country_code, idempotency_key, amount_minor, currency, buyer_subject, sandbox_submission_id
+    )
+    SELECT tenant_id, ?, sku, product_id, country_code, ?, amount_minor, currency, ?, sandbox_submission_id
+    FROM store_catalog
+    WHERE tenant_id = ? AND sku = ? AND country_code = ? AND enabled = 1 AND (sandbox_submission_id IS NULL OR ? = 1)
+    ON CONFLICT (tenant_id, order_id) DO NOTHING
+  `).bind(orderId, crypto.randomUUID(), buyerSubject, tenantId, sku, countryCode, Number(sandboxCheckout)).run()
+
+  const order = await db.prepare(`
+    SELECT order_id, sku, country_code, amount_minor, currency, buyer_subject
+    FROM central_pay_orders
+    WHERE tenant_id = ? AND order_id = ?
+  `).bind(tenantId, orderId).first()
+
+  if (!order) throw new Error('product_unavailable')
+  const { buyer_subject, ...quote } = order
+  if (buyer_subject !== buyerSubject || order.sku !== sku || order.country_code !== countryCode) {
+    throw new Error('order_conflict')
+  }
+  return quote
+}
+
+// Reconcile through the server-side Pay SDK using the authenticated tenant.
+// This records the verified purchase. Download authorization is a separate concern.
+export async function recordVerifiedPurchase(db, sdk, { tenantId, orderId }) {
+  const order = await db.prepare(`
+    SELECT central_intent_id, amount_minor, currency FROM central_pay_orders
+    WHERE tenant_id = ? AND order_id = ?
+  `).bind(tenantId, orderId).first()
+  if (!order?.central_intent_id) throw new Error('order_not_bound')
+
+  const { payment } = await sdk.paymentStatus(order.central_intent_id)
+  if (payment?.id !== order.central_intent_id || payment.status !== 'succeeded' ||
+      payment.amount_minor !== order.amount_minor || payment.currency !== order.currency) {
+    throw new Error('payment_not_verified')
+  }
+
+  // Match the verified snapshot again in the write to guard against concurrent changes.
+  await db.prepare(`
+    INSERT INTO store_verified_purchases (tenant_id, order_id, intent_id, sku, amount_minor, currency)
+    SELECT tenant_id, order_id, central_intent_id, sku, amount_minor, currency
+    FROM central_pay_orders WHERE tenant_id = ? AND order_id = ?
+      AND central_intent_id = ? AND amount_minor = ? AND currency = ?
+    ON CONFLICT (tenant_id, order_id) DO NOTHING
+  `).bind(tenantId, orderId, payment.id, payment.amount_minor, payment.currency).run()
+
+  const purchase = await db.prepare(`
+    SELECT purchase.order_id, purchase.intent_id, purchase.sku, purchase.amount_minor,
+      purchase.currency, purchase.verified_at
+    FROM store_verified_purchases AS purchase
+    JOIN central_pay_orders AS orders USING (tenant_id, order_id)
+    WHERE purchase.tenant_id = ? AND purchase.order_id = ?
+      AND purchase.intent_id = ? AND purchase.amount_minor = ? AND purchase.currency = ?
+      AND orders.central_intent_id = purchase.intent_id AND orders.sku = purchase.sku
+      AND orders.amount_minor = purchase.amount_minor AND orders.currency = purchase.currency
+  `).bind(tenantId, orderId, payment.id, payment.amount_minor, payment.currency).first()
+  if (!purchase) throw new Error('purchase_binding_conflict')
+  return purchase
+}
+
+export async function listStoreCatalog(db, { tenantId, countryCode, after, sandboxCheckout = false }) {
+  const { results } = await db.prepare(`
+    SELECT sku, amount_minor, currency, title
+    FROM store_catalog
+    WHERE tenant_id = ? AND country_code = ? AND enabled = 1 AND sku > ? AND (sandbox_submission_id IS NULL OR ? = 1)
+    ORDER BY sku LIMIT 26
+  `).bind(tenantId, countryCode, after, Number(sandboxCheckout)).all()
+  const items = results.slice(0, 25).map(({ title, ...item }) => title ? { ...item, title } : item)
+  return { country_code: countryCode, items, next_cursor: results.length > 25 ? items.at(-1).sku : null }
+}
+
+const buyerOrdersQuery = `
+    SELECT orders.order_id, orders.sku, orders.country_code, orders.amount_minor, orders.currency,
+      CASE
+        WHEN purchase.refunded_at IS NOT NULL THEN 'refunded'
+        WHEN purchase.intent_id IS NOT NULL THEN 'verified'
+        WHEN orders.central_intent_id IS NOT NULL THEN 'awaiting_verification'
+        ELSE 'quoted'
+      END AS status
+    FROM central_pay_orders AS orders
+    LEFT JOIN store_verified_purchases AS purchase
+      ON purchase.tenant_id = orders.tenant_id AND purchase.order_id = orders.order_id
+      AND purchase.intent_id = orders.central_intent_id AND purchase.sku = orders.sku
+      AND purchase.amount_minor = orders.amount_minor AND purchase.currency = orders.currency
+    WHERE orders.tenant_id = ? AND orders.buyer_subject = ?
+`
+
+export function getBuyerOrder(db, { tenantId, buyerSubject, orderId }) {
+  return db.prepare(buyerOrdersQuery + ' AND orders.order_id = ?')
+    .bind(tenantId, buyerSubject, orderId).first()
+}
+
+
+export async function listBuyerOrders(db, { tenantId, buyerSubject }, after) {
+  const { results } = await db.prepare(buyerOrdersQuery + `
+    AND orders.order_id > ? ORDER BY orders.order_id LIMIT 26
+  `).bind(tenantId, buyerSubject, after).all()
+  const items = results.slice(0, 25)
+  return { items, next_cursor: results.length > 25 ? items.at(-1).order_id : null }
+}

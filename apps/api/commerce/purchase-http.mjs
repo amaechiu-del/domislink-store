@@ -1,0 +1,211 @@
+import { listApprovedSandboxSubmissions, listReviewQueue, listSandboxCatalogAudit, pauseSandboxCatalogItem, publishSandboxCatalogItem, recordPayCatalogMatch, recordReviewDecision } from './catalog-review.mjs'
+import { listSubmissions, submitDraft, withdrawSubmission } from './merchant-submissions.mjs'
+import { getMerchantAccess, listCatalogDrafts, merchantIdentifier, saveCatalogDraft } from './merchant-catalog.mjs'
+import { recordStockCount } from './merchant-inventory.mjs'
+import { reconcileBuyerPurchase } from './purchase-reconciliation.mjs'
+import { startSandboxCheckout } from './sandbox-checkout.mjs'
+import { createPayOrder, getBuyerOrder, listBuyerOrders, listStoreCatalog, recordVerifiedPurchase } from './pay-orders.mjs'
+import { grantPurchaseEntitlement, listPurchaseDownloads, servePurchaseDownload } from './purchase-downloads.mjs'
+
+function reply(status, headers) {
+  return new Response(null, {
+    status,
+    headers: { 'Cache-Control': 'private, no-store', ...headers },
+  })
+}
+
+function json(data) {
+  return Response.json(data, {
+    headers: { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' },
+  })
+}
+
+async function readStoreJson(request) {
+  if (request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+    throw new Error('unsupported_content_type')
+  }
+  if (!request.body) throw new Error('invalid_order')
+  const reader = request.body.getReader()
+  const bytes = new Uint8Array(4096)
+  let length = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (length + value.byteLength > bytes.length) {
+        await reader.cancel()
+        throw new Error('request_too_large')
+      }
+      bytes.set(value, length)
+      length += value.byteLength
+    }
+    const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)))
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid_order')
+    return value
+  } catch (error) {
+    if (error.message === 'request_too_large') throw error
+    throw new Error('invalid_order')
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+// authenticate must verify the bearer token and resolve active tenant membership.
+// Return null for denied access and throw if the identity service is unavailable.
+export function createPurchaseHandler({ db, pay, files, authenticate, sandboxCheckout = false }) {
+  return async function handlePurchase(request) {
+    const url = new URL(request.url)
+    const route = /^\/v1\/store\/orders\/([^/]+)(?:\/(claim|checkout|download|receipt))?$/.exec(url.pathname)
+    const merchant = /^\/v1\/store\/merchants\/([^/]+)\/(drafts|submissions|inventory)(?:\/([^/]+))?$/.exec(url.pathname)
+    const review = /^\/v1\/store\/catalog-reviews(?:\/([a-f0-9-]{36})(?:\/(pay-match|sandbox-publish|sandbox-pause))?)?$/.exec(url.pathname)
+    const merchantAccess = url.pathname === '/v1/store/merchant-access'
+    const audit = url.pathname === '/v1/store/sandbox-catalog-audit'
+    const listing = url.pathname === '/v1/store/purchases'
+    const history = url.pathname === '/v1/store/orders'
+    const catalog = url.pathname === '/v1/store/catalog'
+    if (!route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
+
+    const action = merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
+    if ((action === 'checkout' || audit || review?.[2]) && !sandboxCheckout) return reply(404)
+    if (merchant?.[3] && (!['submissions','inventory'].includes(action) || !merchantIdentifier.test(merchant[3]))) return reply(404)
+    if (action === 'inventory' && !merchant[3]) return reply(404)
+    const allowed = {
+      claim: ['POST'], checkout: ['POST'], order: ['GET', 'PUT'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
+      submissions: merchant?.[3] ? ['DELETE'] : ['GET', 'POST'],
+      review: review?.[1] ? ['PUT'] : ['GET'],
+    }[action] ?? ['GET']
+    if (!allowed.includes(request.method)) return reply(405, { Allow: allowed.join(', ') })
+
+    let orderId
+    let after
+    let countryCode
+    if (merchant && !merchantIdentifier.test(merchant[1])) return reply(400)
+    if (listing || history || catalog || merchant || review || audit || merchantAccess) {
+      const cursors = url.searchParams.getAll('after')
+      after = cursors[0] ?? ''
+      if (cursors.length > 1 || after.length > 128 || after.trim() !== after) return reply(400)
+      if (catalog || (merchant && request.method === 'GET')) {
+        const countries = url.searchParams.getAll('country')
+        if (countries.length !== 1 || !/^[A-Z]{2}$/.test(countries[0])) return reply(400)
+        countryCode = countries[0]
+      }
+    } else {
+      try {
+        orderId = decodeURIComponent(route[1])
+      } catch {
+        return reply(400)
+      }
+      if (orderId.length > 128 || orderId.trim() !== orderId) return reply(400)
+    }
+
+    const token = /^Bearer ([^\s,]+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1]
+    if (!token) return reply(401, { 'WWW-Authenticate': 'Bearer' })
+
+    try {
+      const identity = await authenticate(token)
+      if (!identity?.tenantId || !identity.buyerSubject) {
+        return reply(401, { 'WWW-Authenticate': 'Bearer' })
+      }
+      const { tenantId, buyerSubject } = identity
+      const context = { tenantId, buyerSubject, orderId }
+
+      if (action === 'merchant-access') return json(await getMerchantAccess(db, identity, after))
+      if (action === 'audit') {
+        if (after && (!/^\d+$/.test(after) || !Number.isSafeInteger(Number(after)))) return reply(400)
+        return json(await listSandboxCatalogAudit(db, identity, Number(after)))
+      }
+      if (action === 'review') {
+        if (request.method === 'GET') {
+          const statuses = url.searchParams.getAll('status')
+          if (statuses.length > 1 || (statuses.length === 1 && statuses[0] !== 'approved')) return reply(400)
+          if (!statuses.length) return json(await listReviewQueue(db, identity, after))
+          return sandboxCheckout ? json(await listApprovedSandboxSubmissions(db, identity, after)) : reply(404)
+        }
+        const input = await readStoreJson(request)
+        const reviewAction = {
+          'pay-match': recordPayCatalogMatch,
+          'sandbox-publish': publishSandboxCatalogItem,
+          'sandbox-pause': pauseSandboxCatalogItem,
+        }[review[2]] ?? recordReviewDecision
+        const result = await reviewAction(db, identity, review[1], input)
+        return result ? json(result) : reply(404)
+      }
+      if (action === 'submissions') {
+        const merchantId = merchant[1]
+        if (request.method === 'GET') {
+          return json(await listSubmissions(db, identity, merchantId, countryCode, after))
+        }
+        const submission = request.method === 'DELETE'
+          ? await withdrawSubmission(db, identity, merchantId, merchant[3])
+          : await submitDraft(db, identity, merchantId, await readStoreJson(request))
+        return submission ? json(submission) : reply(404)
+      }
+      if (action === 'inventory') {
+        const stock = await recordStockCount(db, identity, merchant[1], merchant[3], await readStoreJson(request))
+        return stock ? json(stock) : reply(404)
+      }
+      if (action === 'drafts') {
+        const merchantId = merchant[1]
+        if (request.method === 'GET') {
+          return json(await listCatalogDrafts(db, identity, merchantId, countryCode, after))
+        }
+        const draft = await saveCatalogDraft(db, identity, merchantId, await readStoreJson(request))
+        return draft ? json(draft) : reply(404)
+      }
+      if (action === 'history') return json(await listBuyerOrders(db, context, after))
+      if (action === 'list') return json(await listPurchaseDownloads(db, context, after))
+      if (action === 'catalog') return json(await listStoreCatalog(db, { tenantId, countryCode, after, sandboxCheckout }))
+      if (action === 'order') {
+        if (request.method === 'GET') {
+          const order = await getBuyerOrder(db, context)
+          return order ? json(order) : reply(404)
+        }
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(orderId)) {
+          return reply(400)
+        }
+        const { sku, country_code } = await readStoreJson(request)
+        return json(await createPayOrder(db, { ...context, sku, countryCode: country_code, sandboxCheckout }))
+      }
+      if (action === 'checkout') {
+        return json(await startSandboxCheckout(db, pay, { ...context, verifiedEmail: identity.verifiedEmail }))
+      }
+      if (action === 'download' || action === 'receipt') {
+        const purchase = await reconcileBuyerPurchase(db, pay, context)
+        if (!purchase) return reply(404)
+        if (action === 'receipt') return purchase.receipt ? json(purchase.receipt) : reply(404)
+        return await servePurchaseDownload(db, files, context)
+      }
+
+      const order = await db.prepare(`
+        SELECT order_id FROM central_pay_orders
+        WHERE tenant_id = ? AND order_id = ? AND buyer_subject = ?
+      `).bind(tenantId, orderId, buyerSubject).first()
+      if (!order) return reply(404)
+
+      await recordVerifiedPurchase(db, pay, context)
+      await grantPurchaseEntitlement(db, context)
+      return reply(204)
+    } catch (error) {
+      switch (error?.message) {
+        case 'unsupported_content_type':
+          return reply(415)
+        case 'request_too_large':
+          return reply(413)
+        case 'invalid_order':
+          return reply(400)
+        case 'verified_email_required':
+        case 'checkout_price_mismatch':
+        case 'checkout_unavailable':
+        case 'order_conflict':
+        case 'order_not_bound':
+        case 'payment_not_verified':
+          return reply(409)
+        case 'product_unavailable':
+        case 'download_unavailable':
+          return reply(404)
+        default:
+          return reply(503)
+      }
+    }
+  }
+}

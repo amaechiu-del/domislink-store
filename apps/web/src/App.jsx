@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 
 const products = [
@@ -109,14 +109,22 @@ const products = [
 ]
 
 const categories = ['Everything', 'Templates', 'E-books', 'Presets', 'Audio']
+const maxCartQuantity = 100
 const formatPrice = (price) => `$${price.toFixed(2)}`
 
 function getSavedCart() {
   try {
     const saved = JSON.parse(window.localStorage.getItem('domislink-cart') || '[]')
-    return Array.isArray(saved)
-      ? saved.filter((item) => products.some((product) => product.id === item.id) && Number.isInteger(item.quantity) && item.quantity > 0)
-      : []
+    if (!Array.isArray(saved)) return []
+
+    const quantities = new Map()
+    for (const item of saved) {
+      if (!item || !products.some((product) => product.id === item.id) ||
+          !Number.isSafeInteger(item.quantity) || item.quantity < 1) continue
+      const existing = quantities.get(item.id) ?? 0
+      quantities.set(item.id, Math.min(maxCartQuantity, existing + item.quantity))
+    }
+    return Array.from(quantities, ([id, quantity]) => ({ id, quantity }))
   } catch {
     return []
   }
@@ -127,7 +135,7 @@ function App() {
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState('featured')
   const [cart, setCart] = useState(getSavedCart)
-  const [cartOpen, setCartOpen] = useState(false)
+  const cartDialog = useRef(null)
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
@@ -137,15 +145,6 @@ function App() {
       setNotice('Your browser could not save the cart on this device.')
     }
   }, [cart])
-
-  useEffect(() => {
-    if (!cartOpen) return undefined
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') setCartOpen(false)
-    }
-    window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [cartOpen])
 
   const visibleProducts = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -169,7 +168,7 @@ function App() {
     setCart((current) => {
       const existing = current.find((item) => item.id === product.id)
       return existing
-        ? current.map((item) => item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item)
+        ? current.map((item) => item.id === product.id ? { ...item, quantity: Math.min(maxCartQuantity, item.quantity + 1) } : item)
         : [...current, { id: product.id, quantity: 1 }]
     })
     setNotice(`${product.name} added to your cart.`)
@@ -178,7 +177,7 @@ function App() {
 
   function updateQuantity(productId, change) {
     setCart((current) => current
-      .map((item) => item.id === productId ? { ...item, quantity: item.quantity + change } : item)
+      .map((item) => item.id === productId ? { ...item, quantity: Math.min(maxCartQuantity, item.quantity + change) } : item)
       .filter((item) => item.quantity > 0))
   }
 
@@ -201,7 +200,7 @@ function App() {
         </div>
         <div className="product-actions">
           <span className="product-rating">Sample product</span>
-          <button className="add-button" type="button" onClick={() => addToCart(product)}>
+          <button className="add-button" type="button" disabled={cart.some((item) => item.id === product.id && item.quantity >= maxCartQuantity)} onClick={() => addToCart(product)}>
             Add to cart <span aria-hidden="true">+</span>
           </button>
         </div>
@@ -226,8 +225,9 @@ function App() {
           <a href="#shop" onClick={() => setActiveCategory('Templates')}>Templates</a>
           <a href="#shop" onClick={() => setActiveCategory('E-books')}>E-books</a>
           <a href="#about">Our little story</a>
+          {import.meta.env.VITE_STORE_OIDC_CLIENT_ID && <a href="/account">My account</a>}
         </nav>
-        <button className="cart-button" type="button" onClick={() => setCartOpen(true)} aria-label={`Open cart, ${cartCount} items`}>
+        <button className="cart-button" type="button" onClick={() => cartDialog.current.showModal()} aria-label={`Open cart, ${cartCount} items`}>
           <span className="cart-icon" aria-hidden="true">⌑</span>
           <span>Bag</span>
           <span className="cart-count">{cartCount}</span>
@@ -345,36 +345,36 @@ function App() {
 
       {notice && <div className="notice" role="status">{notice}</div>}
 
-      {cartOpen && (
-        <div className="cart-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setCartOpen(false) }}>
-          <section className="cart-panel" role="dialog" aria-modal="true" aria-labelledby="cart-title">
-            <div className="cart-heading">
-              <div><span className="eyebrow">YOUR LITTLE FINDS</span><h2 id="cart-title">Your bag <span>({cartCount})</span></h2></div>
-              <button type="button" className="close-cart" onClick={() => setCartOpen(false)} aria-label="Close cart">×</button>
-            </div>
-            {cart.length === 0 ? (
-              <div className="cart-empty"><span aria-hidden="true">✳</span><h3>Your bag is taking a little nap.</h3><p>There are lovely things waiting to be found.</p><button type="button" onClick={() => setCartOpen(false)}>Explore the shop</button></div>
-            ) : (
-              <>
-                <div className="cart-items">
-                  {cart.map((item) => {
-                    const product = products.find((product) => product.id === item.id)
-                    if (!product) return null
-                    return (
-                      <div className="cart-item" key={item.id}>
-                        <div className={`cart-thumb art-${product.artwork}`}><span>{product.mark}</span></div>
-                        <div className="cart-item-copy"><h3>{product.name}</h3><p>{product.category} · Demo</p><div className="quantity-control"><button type="button" onClick={() => updateQuantity(item.id, -1)} aria-label={`Remove one ${product.name}`}>−</button><span>{item.quantity}</span><button type="button" onClick={() => updateQuantity(item.id, 1)} aria-label={`Add one ${product.name}`}>+</button></div></div>
-                        <span className="cart-item-price">{formatPrice(product.price * item.quantity)}</span>
-                      </div>
-                    )
-                  })}
-                </div>
-                <div className="cart-summary"><div><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div><p>Preview subtotal only. No order or payment will be created.</p><button type="button" className="checkout-button" disabled>Checkout unavailable</button></div>
-              </>
-            )}
-          </section>
-        </div>
-      )}
+      <dialog ref={cartDialog} className="cart-overlay" aria-labelledby="cart-title" onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close()
+      }}>
+        <section className="cart-panel">
+          <div className="cart-heading">
+            <div><span className="eyebrow">YOUR LITTLE FINDS</span><h2 id="cart-title">Your bag <span>({cartCount})</span></h2></div>
+            <button type="button" className="close-cart" onClick={() => cartDialog.current.close()} aria-label="Close cart">×</button>
+          </div>
+          {cart.length === 0 ? (
+            <div className="cart-empty"><span aria-hidden="true">✳</span><h3>Your bag is taking a little nap.</h3><p>There are lovely things waiting to be found.</p><button type="button" onClick={() => cartDialog.current.close()}>Explore the shop</button></div>
+          ) : (
+            <>
+              <div className="cart-items">
+                {cart.map((item) => {
+                  const product = products.find((product) => product.id === item.id)
+                  if (!product) return null
+                  return (
+                    <div className="cart-item" key={item.id}>
+                      <div className={`cart-thumb art-${product.artwork}`}><span>{product.mark}</span></div>
+                      <div className="cart-item-copy"><h3>{product.name}</h3><p>{product.category} · Demo</p><div className="quantity-control"><button type="button" onClick={() => updateQuantity(item.id, -1)} aria-label={`Remove one ${product.name}`}>−</button><span>{item.quantity}</span><button type="button" disabled={item.quantity >= maxCartQuantity} onClick={() => updateQuantity(item.id, 1)} aria-label={`Add one ${product.name}`}>+</button></div></div>
+                      <span className="cart-item-price">{formatPrice(product.price * item.quantity)}</span>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="cart-summary"><div><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div><p>Preview subtotal only. No order or payment will be created.</p><button type="button" className="checkout-button" disabled>Checkout unavailable</button></div>
+            </>
+          )}
+        </section>
+      </dialog>
     </div>
   )
 }

@@ -1,0 +1,252 @@
+import StoreMerchant from './StoreMerchant.jsx'
+import { useEffect, useRef, useState } from 'react'
+import { beginStoreSignIn, finishStoreSignIn, storeRequest } from './store-session'
+import './StoreAccount.css'
+
+const orderStates = {
+  quoted: 'Quoted',
+  awaiting_verification: 'Awaiting payment verification',
+  verified: 'Payment verified',
+  refunded: 'Refunded',
+}
+
+export default function StoreAccount({ clientId }) {
+  const [token, setToken] = useState(null)
+  const [busy, setBusy] = useState(true)
+  const [message, setMessage] = useState('')
+  const [country, setCountry] = useState('NG')
+  const [catalog, setCatalog] = useState(null)
+  const [purchases, setPurchases] = useState(null)
+  const [history, setHistory] = useState(null)
+  const [order, setOrder] = useState(null)
+  const [receipt, setReceipt] = useState(null)
+  const [orderId, setOrderId] = useState(() => sessionStorage.getItem('domislink-store-order') ?? '')
+  const [checkoutUrl, setCheckoutUrl] = useState(null)
+  const exchange = useRef(null)
+  const quoteAttempt = useRef(null)
+
+  useEffect(() => {
+    let active = true
+    exchange.current ??= finishStoreSignIn(clientId)
+    exchange.current.then(access => {
+      if (active) setToken(access)
+    }).catch(() => {
+      if (active) setMessage('Sign-in did not complete. Please start again.')
+    }).finally(() => {
+      if (active) setBusy(false)
+    })
+    return () => { active = false }
+  }, [clientId])
+
+  async function run(action) {
+    setBusy(true)
+    setMessage('')
+    try {
+      await action()
+    } catch (error) {
+      setMessage(error.message || 'The Store could not complete this request.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function read(path, options) {
+    return (await storeRequest(token, path, options)).json()
+  }
+
+  async function loadCatalog(after = '') {
+    const code = country.trim().toUpperCase()
+    const data = await read('/v1/store/catalog?' + new URLSearchParams({ country: code, after }))
+    setCatalog(after ? { ...data, items: [...catalog.items, ...data.items] } : data)
+  }
+
+  async function quote(sku) {
+    setReceipt(null)
+    setCheckoutUrl(null)
+    if (quoteAttempt.current?.sku !== sku || quoteAttempt.current.country !== catalog.country_code) {
+      quoteAttempt.current = { sku, country: catalog.country_code, id: crypto.randomUUID() }
+    }
+    const { id, country } = quoteAttempt.current
+    setOrderId(id)
+    sessionStorage.setItem('domislink-store-order', id)
+    const data = await read('/v1/store/orders/' + id, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sku, country_code: country }),
+    })
+    setOrder({ ...data, status: 'quoted' })
+    quoteAttempt.current = null
+    setHistory(null)
+  }
+
+  async function loadHistory(after = '') {
+    const data = await read('/v1/store/orders?' + new URLSearchParams({ after }))
+    setHistory(after ? { ...data, items: [...history.items, ...data.items] } : data)
+  }
+
+  async function lookupOrder(id = orderId.trim()) {
+    setReceipt(null)
+    setCheckoutUrl(null)
+    setOrder(null)
+    setOrderId(id)
+    const match = await read('/v1/store/orders/' + encodeURIComponent(id))
+    setOrder(match)
+    sessionStorage.setItem('domislink-store-order', match.order_id)
+  }
+
+  async function loadReceipt() {
+    setReceipt(null)
+    const data = await read('/v1/store/orders/' + encodeURIComponent(order.order_id) + '/receipt')
+    if (data?.order_id !== order.order_id || data.currency !== order.currency ||
+        data.amount_minor !== order.amount_minor || !data.receipt_id ||
+        !Number.isFinite(Date.parse(data.occurred_at))) {
+      throw new Error('This receipt could not be verified.')
+    }
+    setReceipt(data)
+  }
+
+  async function startCheckout() {
+    setCheckoutUrl(null)
+    const result = await read('/v1/store/orders/' + encodeURIComponent(order.order_id) + '/checkout', { method: 'POST' })
+    if (result.status === 'redirect_ready') {
+      const url = new URL(result.checkout_url)
+      if (url.origin !== 'https://checkout.paystack.com' || url.username || url.password) {
+        throw new Error('The checkout link could not be verified.')
+      }
+      setCheckoutUrl(url.href)
+    } else {
+      setMessage('Checkout is pending. Check the order again before retrying.')
+    }
+  }
+
+  async function loadPurchases(after = '') {
+    const data = await read('/v1/store/purchases?' + new URLSearchParams({ after }))
+    setPurchases(after ? { ...data, items: [...purchases.items, ...data.items] } : data)
+  }
+
+  async function download(item) {
+    const response = await storeRequest(token, '/v1/store/orders/' + encodeURIComponent(item.order_id) + '/download')
+    const url = URL.createObjectURL(await response.blob())
+    const link = document.createElement('a')
+    link.href = url
+    link.download = item.filename
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  function signOut() {
+    setToken(null)
+    setReceipt(null)
+    setCatalog(null)
+    setPurchases(null)
+    setHistory(null)
+    setOrder(null)
+    setOrderId('')
+    sessionStorage.removeItem('domislink-store-order')
+    setCheckoutUrl(null)
+    setMessage('')
+    exchange.current = null
+    quoteAttempt.current = null
+  }
+
+  return (
+    <main className="store-account">
+      <header>
+        <a href="/">DomisLink Store</a>
+        {token && <button type="button" disabled={busy} onClick={signOut}>Sign out of Store</button>}
+      </header>
+      <h1>Store account</h1>
+      <p role="status">{busy ? 'Working…' : message}</p>
+      {!token && <button type="button" disabled={busy} onClick={() => run(() => beginStoreSignIn(clientId))}>Sign in with DomisLink</button>}
+      {token && (
+        <>
+          <section>
+            <h2>Catalog</h2>
+            <form onSubmit={event => { event.preventDefault(); run(() => loadCatalog()) }}>
+              <label>Country code <input value={country} onChange={event => setCountry(event.target.value)} maxLength={2} pattern="[A-Za-z]{2}" required /></label>
+              <button disabled={busy}>Load catalog</button>
+            </form>
+            {catalog && (catalog.items.length ? (
+              <ul>{catalog.items.map(item => (
+                <li key={item.sku}><span>{item.title ?? item.sku} · {money(item)}</span>
+                  <button disabled={busy} onClick={() => run(() => quote(item.sku))}>Get quote</button>
+                </li>
+              ))}</ul>
+            ) : <p>No products are available for this country.</p>)}
+            {catalog?.next_cursor && <button disabled={busy || country.toUpperCase() !== catalog.country_code} onClick={() => run(() => loadCatalog(catalog.next_cursor))}>More catalog items</button>}
+          </section>
+          <section>
+            <h2>Orders</h2>
+            <button disabled={busy} onClick={() => run(() => loadHistory())}>Load order history</button>
+            {history && (history.items.length ? (
+              <ul>{history.items.map(item => (
+                <li key={item.order_id}>
+                  <span>{item.sku} · {money(item)} · {orderStates[item.status]}<br /><code>{item.order_id}</code></span>
+                  <button disabled={busy} onClick={() => run(() => lookupOrder(item.order_id))}>Open order</button>
+                </li>
+              ))}</ul>
+            ) : <p>No orders yet.</p>)}
+            {history?.next_cursor && <button disabled={busy} onClick={() => run(() => loadHistory(history.next_cursor))}>More orders</button>}
+            <form onSubmit={event => { event.preventDefault(); run(lookupOrder) }}>
+              <label>Order ID <input value={orderId} onChange={event => setOrderId(event.target.value)} maxLength={128} required /></label>
+              <button disabled={busy}>Check order</button>
+            </form>
+            {order && (
+              <>
+                <p>{order.sku} · {money(order)} · {orderStates[order.status]}</p>
+                <p>Order ID <code>{order.order_id}</code></p>
+                {import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' && order.status !== 'verified' && order.status !== 'refunded' &&
+                  <div>
+                    <p id="sandbox-checkout-fee-note">The order price above excludes any processing fee. Paystack shows the final total before you confirm. Use a test card only.</p>
+                    <button disabled={busy} aria-describedby="sandbox-checkout-fee-note" onClick={() => run(startCheckout)}>Start sandbox checkout</button>
+                  </div>}
+                {checkoutUrl && <a href={checkoutUrl} rel="noreferrer">Continue to sandbox checkout</a>}
+                {order.status === 'verified' && (
+                  <div className="store-receipt">
+                    <button type="button" disabled={busy} onClick={() => run(loadReceipt)}>View receipt</button>
+                    {receipt && <div className="store-receipt-details">
+                      <h3>Payment receipt</h3>
+                      <dl>
+                        <dt>Merchant</dt><dd>{receipt.merchant_name}</dd>
+                        <dt>Receipt ID</dt><dd><code>{receipt.receipt_id}</code></dd>
+                        <dt>Payment reference</dt><dd><code>{receipt.external_reference}</code></dd>
+                        <dt>Verified at</dt><dd><time dateTime={receipt.occurred_at}>{new Date(receipt.occurred_at).toLocaleString()}</time></dd>
+                        <dt>Verified order amount</dt><dd>{money(receipt)}</dd>
+                      </dl>
+                      <p>Your payment provider’s receipt shows the total charged, including any processing fee.</p>
+                    </div>}
+                  </div>
+                )}
+                {order.status !== 'refunded' && <button disabled={busy} onClick={() => run(async () => {
+                  await storeRequest(token, '/v1/store/orders/' + encodeURIComponent(order.order_id) + '/claim', { method: 'POST' })
+                  setOrder({ ...order, status: 'verified' })
+                  setCheckoutUrl(null)
+                  setHistory(null)
+                  await loadPurchases()
+                })}>Claim purchase</button>}
+              </>
+            )}
+          </section>
+          <StoreMerchant busy={busy} run={run} read={read} />
+          <section>
+            <h2>My downloads</h2>
+            <button disabled={busy} onClick={() => run(() => loadPurchases())}>Load downloads</button>
+            {purchases && (purchases.items.length ? (
+              <ul>{purchases.items.map(item => (
+                <li key={item.order_id}><span>{item.filename}</span>
+                  <button disabled={busy} onClick={() => run(() => download(item))}>Download</button>
+                </li>
+              ))}</ul>
+            ) : <p>No active downloads.</p>)}
+            {purchases?.next_cursor && <button disabled={busy} onClick={() => run(() => loadPurchases(purchases.next_cursor))}>More downloads</button>}
+          </section>
+        </>
+      )}
+    </main>
+  )
+}
+
+function money(item) {
+  const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency: item.currency })
+  return formatter.format(item.amount_minor / 10 ** formatter.resolvedOptions().maximumFractionDigits)
+}

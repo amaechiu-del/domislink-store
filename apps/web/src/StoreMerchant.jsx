@@ -1,0 +1,238 @@
+import { useState } from 'react'
+
+function send(method, data) {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
+}
+
+function CatalogMerchant({ merchant, busy, run, read }) {
+  const [country, setCountry] = useState('NG')
+  const [drafts, setDrafts] = useState(null)
+  const [submissions, setSubmissions] = useState(null)
+  const [notice, setNotice] = useState('')
+  const path = '/v1/store/merchants/' + encodeURIComponent(merchant)
+  const code = country.toUpperCase()
+
+  async function load(kind, after = '') {
+    const page = await read(path + '/' + kind + '?' + new URLSearchParams({ country: code, after }))
+    const set = kind === 'drafts' ? setDrafts : setSubmissions
+    set(previous => after ? { ...page, items: [...previous.items, ...page.items] } : page)
+  }
+
+  async function save(event) {
+    const fields = new FormData(event.currentTarget)
+    const amount = Number(fields.get('amount_minor'))
+    if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('Enter a whole amount in minor currency units.')
+    await read(path + '/drafts', send('PUT', {
+      sku: fields.get('sku'), title: fields.get('title'), country_code: code,
+      currency: String(fields.get('currency')).toUpperCase(), amount_minor: amount,
+    }))
+    setNotice('Draft saved.')
+    await load('drafts')
+  }
+
+  async function updateStock(event, item) {
+    const operation = event.nativeEvent.submitter?.value ?? 'count'
+    const raw = String(new FormData(event.currentTarget).get('stock_units') ?? '')
+    const units = operation === 'untrack' ? null : Number(raw)
+    if (operation !== 'untrack' && (!/^(?:0|[1-9][0-9]{0,6})$/.test(raw) ||
+        !Number.isSafeInteger(units) || units > 1_000_000)) {
+      throw new Error('Enter a whole count between 0 and 1,000,000.')
+    }
+    try {
+      const saved = await read(path + '/inventory/' + encodeURIComponent(item.sku), send('PUT', {
+        country_code: item.country_code, expected_revision: item.stock_revision, units,
+      }))
+      setDrafts(previous => previous && ({ ...previous,
+        items: previous.items.map(row => row.sku === item.sku ? { ...row, ...saved } : row) }))
+      setNotice(units === null ? 'Inventory tracking stopped.' : 'Stock count saved.')
+    } catch (error) {
+      if (error?.message !== 'This item is unavailable.') throw error
+      await load('drafts')
+      throw new Error('Stock count was not saved. Drafts were reloaded; check the latest count before trying again.')
+    }
+  }
+
+  return (
+    <div>
+      <h3>Catalog for {merchant}</h3>
+      <label>Merchant catalog country <input maxLength={2} value={country} disabled={busy}
+        onChange={event => { setCountry(event.target.value); setDrafts(null); setSubmissions(null); setNotice('') }} /></label>
+      <form onSubmit={event => { event.preventDefault(); run(() => save(event)) }}>
+        <label>SKU <input name="sku" required maxLength={128} /></label>
+        <label>Product title <input name="title" required maxLength={160} /></label>
+        <label>Amount in minor units <input name="amount_minor" type="number" min="1" step="1" required /></label>
+        <label>Currency <input name="currency" defaultValue="NGN" required maxLength={3} /></label>
+        <button disabled={busy}>Save draft</button>
+      </form>
+      {notice && <p role="status">{notice}</p>}
+      <button disabled={busy} onClick={() => run(() => load('drafts'))}>Load drafts</button>
+      {drafts?.items.length > 0 && <ul>{drafts.items.map(item => (
+        <li key={item.sku}>
+          <span>{item.title} · {item.sku}</span>
+          <span>{item.stock_units == null ? 'Inventory not tracked' : item.stock_units === 0
+            ? 'Out of stock · 0 units' : `${item.stock_units} units on hand`}</span>
+          {Number.isSafeInteger(item.stock_revision) && <form key={item.stock_revision} onSubmit={event => {
+            event.preventDefault()
+            run(() => updateStock(event, item))
+          }}>
+            <label>Stock on hand for {item.title}
+              <input name="stock_units" type="number" min="0" max="1000000" step="1"
+                defaultValue={item.stock_units ?? ''} required disabled={busy} />
+            </label>
+            <button value="count" disabled={busy}>Save stock count</button>
+            {item.stock_units != null && <button value="untrack" formNoValidate disabled={busy}>Stop tracking</button>}
+          </form>}
+          <button disabled={busy} onClick={() => run(async () => {
+            await read(path + '/submissions', send('POST', { sku: item.sku, country_code: item.country_code }))
+            setNotice('Submitted for review.')
+            await load('submissions')
+          })}>Submit for review</button>
+        </li>
+      ))}</ul>}
+      {drafts && !drafts.items.length && <p>No drafts for this country.</p>}
+      {drafts?.next_cursor && <button disabled={busy} onClick={() => run(() => load('drafts', drafts.next_cursor))}>More drafts</button>}
+      <h3>Submissions</h3>
+      <button disabled={busy} onClick={() => run(() => load('submissions'))}>Load submissions</button>
+      {submissions?.items.length > 0 && <ul>{submissions.items.map(item => (
+        <li key={item.submission_id}>
+          <span>{item.title} · {item.withdrawn_at ? 'Withdrawn' : item.decision ?? 'Awaiting review'}</span>
+          {!item.decision && !item.withdrawn_at && <button disabled={busy} onClick={() => run(async () => {
+            await read(path + '/submissions/' + encodeURIComponent(item.submission_id), { method: 'DELETE' })
+            setNotice('Submission withdrawn.')
+            await load('submissions')
+          })}>Withdraw submission</button>}
+        </li>
+      ))}</ul>}
+      {submissions && !submissions.items.length && <p>No submissions for this country.</p>}
+      {submissions?.next_cursor && <button disabled={busy} onClick={() => run(() => load('submissions', submissions.next_cursor))}>More submissions</button>}
+    </div>
+  )
+}
+
+function SandboxCatalogReview({ busy, run, read }) {
+  const [approved, setApproved] = useState(null)
+  const [audit, setAudit] = useState(null)
+  const [notice, setNotice] = useState('')
+
+  async function load(kind, after = '') {
+    const query = new URLSearchParams({ after })
+    if (kind === 'approved') query.set('status', 'approved')
+    const path = kind === 'approved' ? 'catalog-reviews' : 'sandbox-catalog-audit'
+    const page = await read('/v1/store/' + path + '?' + query)
+    const set = kind === 'approved' ? setApproved : setAudit
+    set(previous => after ? { ...page, items: [...previous.items, ...page.items] } : page)
+  }
+
+  async function update(item, action, fields = {}) {
+    setNotice('')
+    const result = await read('/v1/store/catalog-reviews/' + encodeURIComponent(item.submission_id) + '/' + action,
+      send('PUT', { merchant_id: item.merchant_id, ...fields }))
+    setApproved(page => ({
+      ...page,
+      items: page.items.map(row => row.submission_id !== item.submission_id ? row : action === 'pay-match'
+        ? { ...row, matched_product_id: result.product_id }
+        : { ...row, visibility: action === 'sandbox-pause' ? 'paused' : 'published' }),
+    }))
+    if (action !== 'pay-match') setAudit(null)
+    setNotice({ 'pay-match': 'Pay match saved.', 'sandbox-publish': 'Sandbox listing published.',
+      'sandbox-pause': 'Sandbox listing paused.' }[action])
+  }
+
+  return (
+    <div>
+      <h3>Sandbox publication</h3>
+      <button disabled={busy} onClick={() => run(() => load('approved'))}>Load approved submissions</button>
+      {notice && <p role="status">{notice}</p>}
+      {approved?.items.length > 0 && <ul>{approved.items.map(item => (
+        <li key={item.submission_id}>
+          <span>{item.title} · {item.merchant_id} · {item.visibility}</span>
+          <form onSubmit={event => {
+            event.preventDefault()
+            const product_id = String(new FormData(event.currentTarget).get('product_id')).trim()
+            run(() => update(item, 'pay-match', { product_id }))
+          }}>
+            <label>Pay product ID <input name="product_id" required maxLength={128}
+              defaultValue={item.matched_product_id ?? ''} disabled={busy} /></label>
+            <button disabled={busy}>Match Pay product</button>
+          </form>
+          {item.matched_product_id && item.visibility !== 'published' &&
+            <button disabled={busy} onClick={() => run(() => update(item, 'sandbox-publish'))}>
+              {item.visibility === 'paused' ? 'Restore sandbox listing' : 'Publish to sandbox'}
+            </button>}
+          {item.visibility === 'published' &&
+            <button disabled={busy} onClick={() => run(() => update(item, 'sandbox-pause'))}>Pause sandbox listing</button>}
+        </li>
+      ))}</ul>}
+      {approved && !approved.items.length && <p>No approved submissions.</p>}
+      {approved?.next_cursor && <button disabled={busy} onClick={() => run(() => load('approved', approved.next_cursor))}>More approved submissions</button>}
+      <h3>Sandbox catalog history</h3>
+      <button disabled={busy} onClick={() => run(() => load('audit'))}>Load catalog history</button>
+      {audit?.items.length > 0 && <ul>{audit.items.map(item => (
+        <li key={item.event_id}><span>{item.sku} · {item.action}</span><span>{item.occurred_at} UTC</span></li>
+      ))}</ul>}
+      {audit && !audit.items.length && <p>No catalog changes recorded.</p>}
+      {audit?.next_cursor && <button disabled={busy} onClick={() => run(() => load('audit', audit.next_cursor))}>More catalog changes</button>}
+    </div>
+  )
+}
+
+function CatalogReviewer({ busy, run, read }) {
+  const [queue, setQueue] = useState(null)
+  const [notice, setNotice] = useState('')
+  async function load(after = '') {
+    const page = await read('/v1/store/catalog-reviews?' + new URLSearchParams({ after }))
+    setQueue(previous => after ? { ...page, items: [...previous.items, ...page.items] } : page)
+  }
+
+  async function decide(item, decision) {
+    await read('/v1/store/catalog-reviews/' + encodeURIComponent(item.submission_id),
+      send('PUT', { merchant_id: item.merchant_id, decision }))
+    setNotice(decision === 'approved' ? 'Submission approved.' : 'Submission rejected.')
+    await load()
+  }
+
+  return (
+    <div>
+      <h3>Catalog review</h3>
+      <button disabled={busy} onClick={() => run(() => load())}>Load review queue</button>
+      {notice && <p role="status">{notice}</p>}
+      {queue?.items.length > 0 && <ul>{queue.items.map(item => (
+        <li key={item.submission_id}>
+          <span>{item.title} · {item.merchant_id} · {item.country_code} · {item.amount_minor} minor units ({item.currency})</span>
+          <button disabled={busy} onClick={() => run(() => decide(item, 'approved'))}>Approve</button>
+          <button disabled={busy} onClick={() => run(() => decide(item, 'rejected'))}>Reject</button>
+        </li>
+      ))}</ul>}
+      {queue && !queue.items.length && <p>No submissions awaiting review.</p>}
+      {queue?.next_cursor && <button disabled={busy} onClick={() => run(() => load(queue.next_cursor))}>More reviews</button>}
+    </div>
+  )
+}
+
+export default function StoreMerchant({ busy, run, read }) {
+  const [access, setAccess] = useState(null)
+  const [merchant, setMerchant] = useState('')
+  async function load(after = '') {
+    const page = await read('/v1/store/merchant-access?' + new URLSearchParams({ after }))
+    setAccess(previous => after ? { ...page, merchants: [...previous.merchants, ...page.merchants] } : page)
+    if (!after) setMerchant(page.merchants[0] ?? '')
+  }
+
+  return (
+    <section>
+      <h2>Merchant tools</h2>
+      <button disabled={busy} onClick={() => run(() => load())}>Check merchant access</button>
+      {access && !access.merchants.length && !access.reviewer && <p>No merchant or reviewer access.</p>}
+      {!!access?.merchants.length && (
+        <label>Merchant <select value={merchant} disabled={busy} onChange={event => setMerchant(event.target.value)}>
+          {access.merchants.map(id => <option key={id}>{id}</option>)}
+        </select></label>
+      )}
+      {access?.next_cursor && <button disabled={busy} onClick={() => run(() => load(access.next_cursor))}>More merchants</button>}
+      {merchant && <CatalogMerchant key={merchant} merchant={merchant} busy={busy} run={run} read={read} />}
+      {access?.reviewer && <CatalogReviewer busy={busy} run={run} read={read} />}
+      {access?.reviewer && import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' &&
+        <SandboxCatalogReview busy={busy} run={run} read={read} />}
+    </section>
+  )
+}

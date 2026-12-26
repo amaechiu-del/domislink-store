@@ -1,0 +1,745 @@
+import { startSandboxCheckout } from './sandbox-checkout.mjs'
+import { sweepStoreRefunds } from './purchase-reconciliation.mjs'
+import { createStoreWorker } from '../worker.mjs'
+import { createPurchaseHandler } from './purchase-http.mjs'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { grantPurchaseEntitlement, servePurchaseDownload } from './purchase-downloads.mjs'
+import { createPayOrder, recordVerifiedPurchase } from './pay-orders.mjs'
+
+function fixture(t) {
+  const sql = new DatabaseSync(':memory:')
+  t.after(() => sql.close())
+  sql.exec(readFileSync(new URL('../migrations/0001_central_pay_orders.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0002_verified_pay_purchases.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0003_purchase_entitlements.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0004_store_memberships.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0005_purchase_library_index.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0006_sandbox_checkout_sessions.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0007_refund_reconciliation.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0009_merchant_catalog_drafts.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0010_catalog_submissions.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0011_catalog_review_decisions.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0012_pay_catalog_matches.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0013_sandbox_catalog_publication.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0014_sandbox_checkout_admission.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0015_sandbox_catalog_audit.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0016_merchant_inventory_counts.sql', import.meta.url), 'utf8'))
+  sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
+    ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
+    ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
+    ('tenant-b', 'demo', 'pay-product-c', 'NG', 4000, 'NGN', 1)`)
+  const db = {
+    async batch(statements) {
+      sql.exec('BEGIN')
+      try {
+        const results = await Promise.all(statements.map(statement => statement.run()))
+        sql.exec('COMMIT')
+        return results
+      } catch (error) {
+        sql.exec('ROLLBACK')
+        throw error
+      }
+    },
+    prepare(query) {
+      const statement = sql.prepare(query)
+      return {
+        bind(...args) {
+          return {
+            async run() { return statement.run(...args) },
+            async first() { return statement.get(...args) ?? null },
+            async all() { return { results: statement.all(...args) } },
+          }
+        },
+      }
+    },
+  }
+  return { db, sql }
+}
+
+const request = { tenantId: 'tenant-a', orderId: 'order-1', sku: 'demo', countryCode: 'NG', buyerSubject: 'buyer-a' }
+
+test('snapshots configured pricing and preserves the key across retries and catalog changes', async t => {
+  const { db, sql } = fixture(t)
+  const first = await createPayOrder(db, { ...request, amount_minor: 1, currency: 'USD' })
+  assert.deepEqual({ ...first }, {
+    order_id: 'order-1', sku: 'demo', country_code: 'NG', amount_minor: 2500, currency: 'NGN',
+  })
+  const rows = sql.prepare('SELECT * FROM central_pay_orders')
+  const [original] = rows.all()
+  assert.equal(original.product_id, 'pay-product-a')
+  assert.ok(original.idempotency_key)
+  sql.exec("UPDATE store_catalog SET amount_minor = 5000, enabled = 0 WHERE tenant_id = 'tenant-a'")
+  assert.deepEqual(await createPayOrder(db, request), first)
+  assert.deepEqual(rows.all(), [original])
+})
+
+test('isolates orders by tenant and rejects disabled or conflicting requests', async t => {
+  const { db } = fixture(t)
+  await assert.rejects(createPayOrder(db, { ...request, sku: 'disabled' }), /product_unavailable/)
+  await createPayOrder(db, request)
+  await assert.rejects(createPayOrder(db, { ...request, sku: 'disabled' }), /order_conflict/)
+  assert.equal((await createPayOrder(db, { ...request, tenantId: 'tenant-b' })).amount_minor, 4000)
+  await assert.rejects(createPayOrder(db, { ...request, tenantId: 'tenant-c' }), /product_unavailable/)
+})
+
+test('concurrent retries create one row and one idempotency key', async t => {
+  const { db, sql } = fixture(t)
+  const [first, second] = await Promise.all([createPayOrder(db, request), createPayOrder(db, request)])
+  assert.deepEqual(first, second)
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM central_pay_orders').get().count, 1)
+})
+
+const succeededPayment = {
+  id: 'pay-intent', status: 'succeeded', amount_minor: 2500, currency: 'NGN',
+}
+
+test('records one verified purchase across concurrent retries', async t => {
+  const { db, sql } = fixture(t)
+  await createPayOrder(db, request)
+  sql.exec("UPDATE central_pay_orders SET central_intent_id = 'pay-intent'")
+  const sdk = { async paymentStatus(id) {
+    assert.equal(id, succeededPayment.id)
+    return { payment: succeededPayment }
+  } }
+  const first = recordVerifiedPurchase(db, sdk, request)
+  const second = recordVerifiedPurchase(db, sdk, request)
+  const [purchase, retry] = await Promise.all([first, second])
+  assert.deepEqual(purchase, retry)
+  assert.equal(purchase.amount_minor, 2500)
+  assert.equal(purchase.sku, 'demo')
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM store_verified_purchases').get().count, 1)
+})
+
+test('rejects unbound, foreign, pending and mismatched payments', async t => {
+  const { db, sql } = fixture(t)
+  await createPayOrder(db, request)
+  const noCall = { paymentStatus() { assert.fail('must not query Pay for an unbound order') } }
+  await assert.rejects(recordVerifiedPurchase(db, noCall, request), /order_not_bound/)
+  sql.exec("UPDATE central_pay_orders SET central_intent_id = 'pay-intent'")
+  await assert.rejects(recordVerifiedPurchase(db, noCall, { ...request, tenantId: 'tenant-b' }), /order_not_bound/)
+
+  for (const mismatch of [{ id: 'wrong' }, { status: 'pending' }, { amount_minor: 1 }, { currency: 'USD' }]) {
+    const sdk = { async paymentStatus() { return { payment: { ...succeededPayment, ...mismatch } } } }
+    await assert.rejects(recordVerifiedPurchase(db, sdk, request), /payment_not_verified/)
+  }
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM store_verified_purchases').get().count, 0)
+})
+
+test('rejects a binding changed while awaiting Pay', async t => {
+  const { db, sql } = fixture(t)
+  await createPayOrder(db, request)
+  sql.exec("UPDATE central_pay_orders SET central_intent_id = 'pay-intent'")
+  const sdk = { async paymentStatus() {
+    sql.exec("UPDATE central_pay_orders SET central_intent_id = 'different-intent'")
+    return { payment: succeededPayment }
+  } }
+  await assert.rejects(recordVerifiedPurchase(db, sdk, request), /purchase_binding_conflict/)
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM store_verified_purchases').get().count, 0)
+})
+
+async function downloadFixture(t) {
+  const { db, sql } = fixture(t)
+  await createPayOrder(db, request)
+  sql.exec(`UPDATE central_pay_orders SET central_intent_id = 'pay-intent';
+    INSERT INTO store_download_assets VALUES
+      ('tenant-a', 'pay-product-a', 'private/v1', 'etag-v1', 'guide.pdf')`)
+  const verify = () => recordVerifiedPurchase(db, {
+    async paymentStatus() { return { payment: succeededPayment } },
+  }, request)
+  return { db, sql, verify }
+}
+
+test('only the original buyer can obtain an entitlement after a verified payment', async t => {
+  const { db, sql, verify } = await downloadFixture(t)
+  const otherBuyer = { ...request, buyerSubject: 'buyer-b' }
+  await assert.rejects(createPayOrder(db, otherBuyer), /order_conflict/)
+  await assert.rejects(grantPurchaseEntitlement(db, request), /download_unavailable/)
+  await verify()
+  await assert.rejects(grantPurchaseEntitlement(db, otherBuyer), /download_unavailable/)
+  await assert.rejects(grantPurchaseEntitlement(db, { ...request, tenantId: 'tenant-b' }), /download_unavailable/)
+  const grants = await Promise.all([
+    grantPurchaseEntitlement(db, request), grantPurchaseEntitlement(db, request),
+  ])
+  assert.deepEqual(grants[0], grants[1])
+  sql.exec("UPDATE store_purchase_entitlements SET revoked_at = CURRENT_TIMESTAMP")
+  await assert.rejects(grantPurchaseEntitlement(db, request), /download_unavailable/)
+})
+
+test('legacy buyerless orders cannot be claimed', async t => {
+  const { db, sql, verify } = await downloadFixture(t)
+  sql.exec('UPDATE central_pay_orders SET buyer_subject = NULL')
+  await verify()
+  await assert.rejects(createPayOrder(db, request), /order_conflict/)
+  await assert.rejects(grantPurchaseEntitlement(db, request), /download_unavailable/)
+})
+
+test('streams only the entitled object version and prevents caching', async t => {
+  const { db, sql, verify } = await downloadFixture(t)
+  await verify()
+  await grantPurchaseEntitlement(db, request)
+  sql.exec("UPDATE store_download_assets SET object_key = 'private/v2', object_etag = 'etag-v2'")
+  const files = { async get(key) {
+    assert.equal(key, 'private/v1')
+    return { etag: 'etag-v1', body: new Response('guide').body }
+  } }
+  const response = await servePurchaseDownload(db, files, request)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-disposition'), 'attachment; filename="guide.pdf"')
+  assert.equal(response.headers.get('cache-control'), 'private, no-store')
+  assert.equal(await response.text(), 'guide')
+  const wrongVersion = { async get() {
+    return { etag: 'wrong', body: new Response('other bytes').body }
+  } }
+  assert.equal((await servePurchaseDownload(db, wrongVersion, request)).status, 404)
+
+  const noRead = { get() { assert.fail('must not read private storage') } }
+  assert.equal((await servePurchaseDownload(db, noRead, { ...request, buyerSubject: 'buyer-b' })).status, 404)
+  sql.exec("UPDATE store_purchase_entitlements SET revoked_at = CURRENT_TIMESTAMP")
+  assert.equal((await servePurchaseDownload(db, noRead, request)).status, 404)
+})
+
+test('HTTP claim and download use the verified bearer identity and ignore supplied ownership', async t => {
+  const { db } = await downloadFixture(t)
+  let payCalls = 0
+  let fileReads = 0
+  const handler = createPurchaseHandler({
+    db,
+    authenticate: async token => ({
+      original: { tenantId: 'tenant-a', buyerSubject: 'buyer-a' },
+      other: { tenantId: 'tenant-a', buyerSubject: 'buyer-b' },
+      foreign: { tenantId: 'tenant-b', buyerSubject: 'buyer-a' },
+    })[token],
+    pay: { async paymentStatus() { payCalls++; return { payment: succeededPayment } } },
+    files: { async get() {
+      fileReads++
+      return { etag: 'etag-v1', body: new Response('guide').body }
+    } },
+  })
+  const call = (action, method, token) => handler(new Request(
+    `https://store.example/v1/store/orders/order-1/${action}?tenantId=tenant-a&buyerSubject=buyer-a`,
+    { method, headers: token ? { Authorization: `Bearer ${token}` } : {} },
+  ))
+
+  assert.equal((await call('claim', 'GET', 'original')).status, 405)
+  assert.equal((await call('claim', 'POST')).status, 401)
+  assert.equal((await call('claim', 'POST', 'invalid')).status, 401)
+  assert.equal((await call('claim', 'POST', 'other')).status, 404)
+  assert.equal((await call('claim', 'POST', 'foreign')).status, 404)
+  assert.equal(payCalls, 0)
+  assert.equal((await call('download', 'GET', 'original')).status, 404)
+  assert.equal((await call('claim', 'POST', 'original')).status, 204)
+  assert.equal((await call('download', 'GET', 'other')).status, 404)
+  assert.equal(fileReads, 0)
+  const download = await call('download', 'GET', 'original')
+  assert.equal(download.status, 200)
+  assert.equal(download.headers.get('cache-control'), 'private, no-store')
+  assert.equal(await download.text(), 'guide')
+})
+
+test('HTTP claim rejects pending payment and fails closed if a dependency is unavailable', async t => {
+  const { db } = await downloadFixture(t)
+  const claim = new Request('https://store.example/v1/store/orders/order-1/claim', {
+    method: 'POST', headers: { Authorization: 'Bearer fixture' },
+  })
+  const pending = createPurchaseHandler({
+    db,
+    authenticate: async () => request,
+    pay: { async paymentStatus() { return { payment: { ...succeededPayment, status: 'pending' } } } },
+  })
+  assert.equal((await pending(claim)).status, 409)
+  const offline = createPurchaseHandler({
+    db,
+    authenticate: async () => { throw new Error('identity service unavailable') },
+  })
+  const failure = await offline(claim)
+  assert.equal(failure.status, 503)
+  assert.equal(await failure.text(), '')
+})
+
+test('Worker uses Central SSO audience and active membership before Pay or R2', async t => {
+  const { db, sql } = await downloadFixture(t)
+  sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a', 'buyer-a', 1)")
+  let grants = 0
+  let reads = 0
+  const worker = createStoreWorker(async (input, options) => {
+    const { origin, pathname, searchParams } = new URL(input)
+    assert.equal(options.redirect, 'manual')
+    if (origin === 'https://sso.domislink.com' && pathname === '/oauth/userinfo') {
+      const aud = options.headers.Authorization === 'Bearer foreign-token' ? 'other-client' : 'store-client'
+      return Response.json({ sub: 'buyer-a', aud })
+    }
+    if (origin === 'https://sso.domislink.com' && pathname === '/oauth/token') {
+      grants++
+      assert.equal(options.body.get('grant_type'), 'client_credentials')
+      assert.equal(options.body.get('audience'), 'domislink-pay')
+      assert.equal(options.body.get('scope'), 'pay:lifecycle')
+      return Response.json({ access_token: 'service-token', token_type: 'Bearer' })
+    }
+    assert.equal(origin + pathname, 'https://pay.domislink.com/v1/application/payment-status')
+    assert.equal(searchParams.get('intent_id'), 'pay-intent')
+    assert.equal(options.headers.Authorization, 'Bearer service-token')
+    return Response.json({ payment: succeededPayment })
+  })
+  const env = {
+    STORE_DB: db,
+    STORE_TENANT_ID: 'tenant-a',
+    STORE_OIDC_CLIENT_ID: 'store-client',
+    PAY_CLIENT_ID: 'fixture-client',
+    PAY_CLIENT_SECRET: 'fixture-secret',
+    STORE_DOWNLOADS: { async get() {
+      reads++
+      return { etag: 'etag-v1', body: new Response('guide').body }
+    } },
+  }
+  const call = (action, method, token = 'buyer-token') => worker.fetch(new Request(
+    `https://store.example/v1/store/orders/order-1/${action}`,
+    { method, headers: { Authorization: `Bearer ${token}` } },
+  ), env)
+  assert.equal((await call('claim', 'POST', 'foreign-token')).status, 401)
+  assert.equal(grants, 0)
+  assert.equal((await call('claim', 'POST')).status, 204)
+  assert.equal(grants, 1)
+  assert.equal(await (await call('download', 'GET')).text(), 'guide')
+  sql.exec("UPDATE store_buyer_memberships SET active = 0")
+  assert.equal((await call('download', 'GET')).status, 401)
+  assert.equal(reads, 1)
+})
+
+test('HTTP purchase library paginates and hides foreign, revoked and storage records', async t => {
+  const { db, sql } = fixture(t)
+  sql.exec(`
+    WITH RECURSIVE ids(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM ids WHERE n < 29)
+    INSERT INTO central_pay_orders (
+      tenant_id, order_id, sku, product_id, country_code, idempotency_key,
+      central_intent_id, amount_minor, currency, buyer_subject
+    )
+    SELECT 'tenant-a', printf('order-%02d', n), 'demo', 'pay-product-a', 'NG',
+      'key-' || n, 'intent-' || n, 2500, 'NGN',
+      CASE n WHEN 29 THEN 'buyer-b' ELSE 'buyer-a' END FROM ids;
+    INSERT INTO store_verified_purchases (tenant_id, order_id, intent_id, sku, amount_minor, currency)
+    SELECT tenant_id, order_id, central_intent_id, sku, amount_minor, currency FROM central_pay_orders;
+    INSERT INTO store_purchase_entitlements (
+      tenant_id, order_id, buyer_subject, object_key, object_etag, filename, revoked_at
+    )
+    SELECT tenant_id, order_id, buyer_subject, 'private-key', 'private-etag', 'guide.pdf',
+      CASE order_id WHEN 'order-28' THEN CURRENT_TIMESTAMP ELSE NULL END FROM central_pay_orders;
+  `)
+  const handle = createPurchaseHandler({
+    db,
+    authenticate: async () => ({ tenantId: 'tenant-a', buyerSubject: 'buyer-a' }),
+  })
+  const get = (query = '', headers = { Authorization: 'Bearer fixture' }) => handle(
+    new Request('https://store.example/v1/store/purchases' + query, { headers }),
+  )
+  assert.equal((await get('', {})).status, 401)
+  assert.equal((await get('?after=one&after=two')).status, 400)
+  const response = await get()
+  assert.equal(response.headers.get('cache-control'), 'private, no-store')
+  const first = await response.json()
+  assert.equal(first.items.length, 25)
+  assert.equal(first.next_cursor, 'order-25')
+  assert.deepEqual(Object.keys(first.items[0]), ['order_id', 'sku', 'verified_at', 'filename'])
+  const second = await (await get('?after=' + first.next_cursor)).json()
+  assert.deepEqual(second.items.map(item => item.order_id), ['order-26', 'order-27'])
+  assert.equal(second.next_cursor, null)
+})
+
+test('sandbox checkout starts once and releases the stored URL only for a matching Pay price', async t => {
+  const { db, sql } = fixture(t)
+  await createPayOrder(db, request)
+  sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a', 'buyer-a', 1)")
+  let starts = 0
+  let amount = 1
+  const worker = createStoreWorker(async (url, options) => {
+    assert.equal(new URL(url).hostname, 'sso.domislink.com')
+    if (new URL(url).pathname === '/oauth/userinfo') {
+      const sub = options.headers.Authorization === 'Bearer foreign' ? 'buyer-b' : 'buyer-a'
+      return Response.json({ sub, aud: 'store-client', email: 'buyer@example.test', email_verified: true })
+    }
+    return Response.json({ access_token: 'service-token', token_type: 'Bearer' })
+  })
+  const env = {
+    STORE_DB: db, STORE_TENANT_ID: 'tenant-a', STORE_OIDC_CLIENT_ID: 'store-client',
+    PAY_CLIENT_ID: 'fixture', PAY_CLIENT_SECRET: 'fixture',
+    PAY_SANDBOX: { async fetch(outbound) {
+      if (outbound.method === 'POST') {
+        starts++
+        assert.equal(new URL(outbound.url).pathname, '/v1/application/checkout')
+        const expectedKey = sql.prepare('SELECT idempotency_key FROM central_pay_orders').get().idempotency_key
+        assert.deepEqual(await outbound.json(), {
+          product_id: 'pay-product-a', country_code: 'NG', idempotency_key: expectedKey,
+          email: 'buyer@example.test',
+        })
+        return Response.json({ intent_id: 'sandbox-intent', authorization_url: 'https://checkout.paystack.com/fixture' })
+      }
+      return Response.json({
+        payment: { id: 'sandbox-intent', amount_minor: amount, status: 'pending', currency: 'NGN' },
+      })
+    } },
+  }
+  const call = (token = 'buyer', body) => worker.fetch(
+    new Request('https://store.example/v1/store/orders/order-1/checkout', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }, body,
+    }), env,
+  )
+  assert.equal((await call()).status, 404)
+  env.STORE_CHECKOUT_MODE = 'sandbox'
+  assert.equal((await call('foreign')).status, 401)
+  assert.equal(starts, 0)
+  assert.equal((await call('buyer', '{"email":"other@example.test"}')).status, 409)
+  amount = 2500
+  assert.deepEqual(await (await call()).json(), {
+    status: 'redirect_ready', checkout_url: 'https://checkout.paystack.com/fixture',
+  })
+  assert.equal(starts, 1)
+})
+
+test('HTTP download fails closed during a Pay outage without revoking a grant', async t => {
+  const { db, sql, verify } = await downloadFixture(t)
+  await verify()
+  await grantPurchaseEntitlement(db, request)
+  const handler = createPurchaseHandler({
+    db,
+    authenticate: async () => request,
+    pay: { async paymentStatus() { throw new Error('pay_unavailable') } },
+    files: { get() { assert.fail('must not open private storage without a current Pay result') } },
+  })
+  const response = await handler(new Request('https://store.example/v1/store/orders/order-1/download', {
+    headers: { Authorization: 'Bearer fixture' },
+  }))
+  assert.equal(response.status, 503)
+  assert.equal(sql.prepare('SELECT revoked_at FROM store_purchase_entitlements').get().revoked_at, null)
+})
+
+test('refund sweep advances past failures and retries after wrapping', async t => {
+  const { db, sql } = fixture(t)
+  sql.exec(`
+    WITH RECURSIVE ids(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM ids WHERE n < 6)
+    INSERT INTO central_pay_orders (
+      tenant_id, order_id, sku, product_id, country_code, idempotency_key,
+      central_intent_id, amount_minor, currency, buyer_subject
+    )
+    SELECT 'tenant-a', 'order-' || n, 'demo', 'pay-product-a', 'NG', 'key-' || n,
+      'intent-' || n, 2500, 'NGN', 'buyer-a' FROM ids;
+    INSERT INTO store_verified_purchases (tenant_id, order_id, intent_id, sku, amount_minor, currency)
+    SELECT tenant_id, order_id, central_intent_id, sku, amount_minor, currency FROM central_pay_orders;
+  `)
+  let unavailable = true
+  const pay = { async paymentStatus(id) {
+    if (id === 'intent-1' && unavailable) throw new Error('offline')
+    return { payment: { id, status: 'refunded', amount_minor: 2500, currency: 'NGN' } }
+  } }
+  assert.deepEqual(await sweepStoreRefunds(db, pay, 'tenant-a'), { checked: 5, failed: 1 })
+  assert.deepEqual(await sweepStoreRefunds(db, pay, 'tenant-a'), { checked: 1, failed: 0 })
+  unavailable = false
+  assert.deepEqual(await sweepStoreRefunds(db, pay, 'tenant-a'), { checked: 1, failed: 0 })
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM store_verified_purchases WHERE refunded_at IS NULL').get().count, 0)
+})
+
+test('merchant draft access follows active ownership and never publishes to the buyer catalog', async t => {
+  const { db, sql } = fixture(t)
+  sql.exec("INSERT INTO store_merchant_owners VALUES ('tenant-a', 'merchant-a', 'buyer-a', 1)")
+  const call = (token, method, body) => createPurchaseHandler({
+    db,
+    authenticate: async () => ({ tenantId: 'tenant-a', buyerSubject: token }),
+  })(new Request('https://store.example/v1/store/merchants/merchant-a/drafts?country=NG', {
+    method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body,
+  }))
+  const draft = { sku: 'draft', country_code: 'NG', title: 'First draft', amount_minor: 1200, currency: 'NGN' }
+  const body = JSON.stringify({ ...draft, enabled: true, product_id: 'ignored' })
+  assert.equal((await call('buyer-b', 'PUT', body)).status, 404)
+  assert.deepEqual(await (await call('buyer-a', 'PUT', body)).json(), draft)
+  const updated = { ...draft, amount_minor: 1300 }
+  assert.deepEqual(await (await call('buyer-a', 'PUT', JSON.stringify(updated))).json(), updated)
+  assert.deepEqual(await (await call('buyer-a', 'GET')).json(), { items: [{ ...updated, stock_units: null, stock_revision: 0 }], next_cursor: null })
+  assert.deepEqual(await (await call('buyer-b', 'GET')).json(), { items: [], next_cursor: null })
+  assert.equal(sql.prepare("SELECT COUNT(*) AS count FROM store_catalog WHERE sku = 'draft'").get().count, 0)
+  sql.exec("UPDATE store_merchant_owners SET active = 0")
+  assert.equal((await call('buyer-a', 'PUT', body)).status, 404)
+  assert.deepEqual(await (await call('buyer-a', 'GET')).json(), { items: [], next_cursor: null })
+})
+
+test('merchant submissions keep a stable review snapshot across edits, retries and withdrawal', async t => {
+  const { db, sql } = fixture(t)
+  sql.exec(`
+    INSERT INTO store_merchant_owners VALUES ('tenant-a', 'merchant-a', 'buyer-a', 1);
+    INSERT INTO store_catalog_drafts VALUES ('tenant-a', 'merchant-a', 'draft', 'NG', 'Draft', 1200, 'NGN')
+  `)
+  const handler = createPurchaseHandler({
+    db,
+    authenticate: async token => ({ tenantId: 'tenant-a', buyerSubject: token }),
+  })
+  const call = (suffix = '?country=NG', method = 'GET', buyer = 'buyer-a', body) => handler(
+    new Request('https://store.example/v1/store/merchants/merchant-a/submissions' + suffix, {
+      method, headers: { Authorization: 'Bearer ' + buyer, 'Content-Type': 'application/json' }, body,
+    }),
+  )
+  const draft = JSON.stringify({ sku: 'draft', country_code: 'NG', amount_minor: 1, enabled: true })
+  assert.equal((await call('', 'POST', 'buyer-b', draft)).status, 404)
+  const submitted = await (await call('', 'POST', 'buyer-a', draft)).json()
+  assert.equal(submitted.amount_minor, 1200)
+  sql.exec("UPDATE store_catalog_drafts SET amount_minor = 1500")
+  assert.deepEqual(await (await call('', 'POST', 'buyer-a', draft)).json(), submitted)
+  assert.deepEqual(await (await call('?country=NG', 'GET', 'buyer-b')).json(), { items: [], next_cursor: null })
+
+  const suffix = '/' + submitted.submission_id
+  assert.equal((await call(suffix, 'DELETE', 'buyer-b')).status, 404)
+  const withdrawn = await (await call(suffix, 'DELETE')).json()
+  assert.ok(withdrawn.withdrawn_at)
+  assert.deepEqual(await (await call(suffix, 'DELETE')).json(), withdrawn)
+  const replacement = await (await call('', 'POST', 'buyer-a', draft)).json()
+  assert.notEqual(replacement.submission_id, submitted.submission_id)
+  assert.equal(replacement.amount_minor, 1500)
+  const history = await (await call()).json()
+  assert.equal(history.items.length, 2)
+  assert.equal(sql.prepare("SELECT COUNT(*) AS count FROM store_catalog WHERE sku = 'draft'").get().count, 0)
+})
+
+test('catalog review excludes merchant owners, records one decision and permits resubmission after rejection', async t => {
+  const { db, sql } = fixture(t)
+  sql.exec(`
+    INSERT INTO store_merchant_owners VALUES ('tenant-a', 'merchant-a', 'buyer-a', 1);
+    INSERT INTO store_catalog_reviewers VALUES ('tenant-a', 'buyer-a', 1), ('tenant-a', 'reviewer-a', 1);
+    INSERT INTO store_catalog_drafts VALUES ('tenant-a', 'merchant-a', 'draft', 'NG', 'Draft', 1200, 'NGN')
+  `)
+  const handler = createPurchaseHandler({
+    db,
+    authenticate: async token => ({ tenantId: token === 'other' ? 'tenant-b' : 'tenant-a', buyerSubject: token }),
+  })
+  const call = (path, method, buyer, body) => handler(new Request('https://store.example/v1/store/' + path, {
+    method, headers: { Authorization: 'Bearer ' + buyer, 'Content-Type': 'application/json' }, body,
+  }))
+  const submit = () => call('merchants/merchant-a/submissions', 'POST', 'buyer-a',
+    JSON.stringify({ sku: 'draft', country_code: 'NG' }))
+  const first = await (await submit()).json()
+  const route = 'catalog-reviews/' + first.submission_id
+  const decide = (who, decision, path = route) => call(path, 'PUT', who,
+    JSON.stringify({ merchant_id: 'merchant-a', decision }))
+  assert.deepEqual((await (await call('catalog-reviews', 'GET', 'buyer-a')).json()).items, [])
+  assert.equal((await (await call('catalog-reviews', 'GET', 'reviewer-a')).json()).items.length, 1)
+  assert.equal((await decide('buyer-a', 'approved')).status, 404)
+  assert.equal((await decide('other', 'approved')).status, 404)
+  const rejection = await (await decide('reviewer-a', 'rejected')).json()
+  assert.equal(rejection.decision, 'rejected')
+  assert.deepEqual(await (await decide('reviewer-a', 'rejected')).json(), rejection)
+  assert.equal((await decide('reviewer-a', 'approved')).status, 404)
+
+  const second = await (await submit()).json()
+  assert.notEqual(second.submission_id, first.submission_id)
+  const approval = await (await decide('reviewer-a', 'approved', 'catalog-reviews/' + second.submission_id)).json()
+  assert.equal(approval.decision, 'approved')
+  assert.equal((await call('merchants/merchant-a/submissions/' + second.submission_id, 'DELETE', 'buyer-a')).status, 404)
+  assert.equal(sql.prepare("SELECT COUNT(*) AS count FROM store_catalog WHERE sku = 'draft'").get().count, 0)
+})
+
+test('sandbox catalog publication requires a fresh match and preserves existing catalog entries', async t => {
+  const { db, sql } = fixture(t)
+  const id = 'a2a2a2a2-b2b2-42c2-82d2-e2e2e2e2e2e2'
+  sql.exec(`
+    INSERT INTO store_merchant_owners VALUES ('tenant-a', 'merchant-a', 'buyer-a', 1);
+    INSERT INTO store_catalog_reviewers VALUES ('tenant-a', 'reviewer-a', 1), ('tenant-a', 'buyer-a', 1);
+    INSERT INTO store_catalog_submissions (
+      tenant_id, merchant_id, submission_id, sku, country_code, title, amount_minor, currency, decision
+    ) VALUES ('tenant-a', 'merchant-a', '${id}', 'draft', 'NG', 'Draft', 1200, 'NGN', 'approved');
+    INSERT INTO store_pay_catalog_observations VALUES
+      ('tenant-a', 'merchant-a', 'product-a', 'NG', 1201, 'NGN', 1, CURRENT_TIMESTAMP),
+      ('tenant-a', 'merchant-b', 'product-b', 'NG', 1200, 'NGN', 1, CURRENT_TIMESTAMP),
+      ('tenant-a', 'merchant-a', 'product-c', 'NG', 1200, 'NGN', 1, '2000-01-01 00:00:00'),
+      ('tenant-a', 'merchant-a', 'product-d', 'NG', 1200, 'NGN', 1, CURRENT_TIMESTAMP);
+  `)
+  const call = (product_id, buyerSubject = 'reviewer-a', sandboxCheckout = true) => {
+    const handler = createPurchaseHandler({
+      db, sandboxCheckout, authenticate: async () => ({ tenantId: 'tenant-a', buyerSubject }),
+    })
+    return handler(new Request(`https://store.example/v1/store/catalog-reviews/${id}/pay-match`, {
+      method: 'PUT', headers: { Authorization: 'Bearer fixture', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ merchant_id: 'merchant-a', product_id, amount_minor: 1200 }),
+    }))
+  }
+  for (const product of ['product-a', 'product-b', 'product-c']) assert.equal((await call(product)).status, 404)
+  assert.equal((await call('product-d', 'buyer-a')).status, 404)
+  assert.equal((await call('product-d', 'reviewer-a', false)).status, 404)
+  assert.equal((await (await call('product-d')).json()).product_id, 'product-d')
+  const publish = (sandboxCheckout = true) => createPurchaseHandler({
+    db, sandboxCheckout, authenticate: async () => ({ tenantId: 'tenant-a', buyerSubject: 'reviewer-a' }),
+  })(new Request(`https://store.example/v1/store/catalog-reviews/${id}/sandbox-publish`, {
+    method: 'PUT', headers: { Authorization: 'Bearer fixture', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ merchant_id: 'merchant-a' }),
+  }))
+  assert.equal((await publish(false)).status, 404)
+  sql.exec("UPDATE store_pay_catalog_observations SET enabled = 0 WHERE product_id = 'product-d'")
+  assert.equal((await publish()).status, 404)
+  sql.exec("UPDATE store_pay_catalog_observations SET enabled = 1 WHERE product_id = 'product-d'")
+  sql.exec(`INSERT INTO store_catalog (
+    tenant_id, sku, product_id, country_code, amount_minor, currency, enabled
+  ) VALUES ('tenant-a', 'draft', 'existing', 'NG', 1000, 'NGN', 1)`)
+  assert.equal((await publish()).status, 404)
+  assert.equal(sql.prepare("SELECT product_id FROM store_catalog WHERE sku = 'draft'").get().product_id, 'existing')
+  sql.exec("DELETE FROM store_catalog WHERE sku = 'draft'")
+  const published = await (await publish()).json()
+  assert.equal(published.submission_id, id)
+  assert.deepEqual(await (await publish()).json(), published)
+  const sandboxQuote = { ...request, orderId: 'sandbox-quote', sku: 'draft' }
+  await assert.rejects(createPayOrder(db, sandboxQuote), /product_unavailable/)
+  assert.equal((await createPayOrder(db, { ...sandboxQuote, sandboxCheckout: true })).amount_minor, 1200)
+  const pause = (buyerSubject = 'reviewer-a') => createPurchaseHandler({
+    db, sandboxCheckout: true, authenticate: async () => ({ tenantId: 'tenant-a', buyerSubject }),
+  })(new Request(`https://store.example/v1/store/catalog-reviews/${id}/sandbox-pause`, {
+    method: 'PUT', headers: { Authorization: 'Bearer fixture', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ merchant_id: 'merchant-a' }),
+  }))
+  assert.equal((await pause('buyer-a')).status, 404)
+  assert.equal((await (await pause()).json()).enabled, 0)
+  assert.equal((await (await pause()).json()).enabled, 0)
+  await assert.rejects(createPayOrder(db, {
+    ...sandboxQuote, orderId: 'new-quote', sandboxCheckout: true,
+  }), /product_unavailable/)
+  const checkoutContext = { ...sandboxQuote, verifiedEmail: 'buyer@example.test' }
+  await assert.rejects(startSandboxCheckout(db, {
+    checkout() { assert.fail('must not start Pay on a paused catalog item') },
+  }, checkoutContext), /checkout_unavailable/)
+  sql.exec("UPDATE store_pay_catalog_observations SET enabled = 0 WHERE product_id = 'product-d'")
+  assert.equal((await publish()).status, 404)
+  sql.exec("UPDATE store_pay_catalog_observations SET enabled = 1 WHERE product_id = 'product-d'")
+  assert.equal((await publish()).status, 200)
+  const status = await startSandboxCheckout(db, {
+    async checkout() { return { intent_id: 'intent-resumed' } },
+    async paymentStatus() {
+      return { payment: { id: 'intent-resumed', amount_minor: 1200, currency: 'NGN', status: 'pending' } }
+    },
+  }, checkoutContext)
+  assert.equal(status.status, 'pending')
+  const auditRows = sql.prepare('SELECT action, actor_subject FROM store_sandbox_catalog_audit ORDER BY event_id').all()
+  assert.deepEqual(auditRows.map(row => row.action), ['published', 'paused', 'restored'])
+  assert.ok(auditRows.every(row => row.actor_subject === 'reviewer-a'))
+
+
+
+  assert.equal(sql.prepare("SELECT COUNT(*) AS count FROM store_catalog WHERE sku = 'draft'").get().count, 1)
+})
+
+function stockFixture(t) {
+  const { db, sql } = fixture(t)
+  sql.exec(`
+    INSERT INTO store_merchant_owners VALUES
+      ('tenant-a','m1','owner-a',1),('tenant-a','m2','owner-b',1),('tenant-b','m1','owner-b',1);
+    INSERT INTO store_catalog_drafts VALUES
+      ('tenant-a','m1','guide','NG','Guide NG',1000,'NGN'),
+      ('tenant-a','m1','guide','GH','Guide GH',1000,'GHS'),
+      ('tenant-a','m2','guide','NG','Other Merchant Guide',1000,'NGN'),
+      ('tenant-b','m1','guide','NG','Other Tenant Guide',1000,'NGN');
+  `)
+  const auth = new Map([
+    ['a', { tenantId: 'tenant-a', buyerSubject: 'owner-a' }],
+    ['b', { tenantId: 'tenant-b', buyerSubject: 'owner-b' }],
+    ['same-tenant-other', { tenantId: 'tenant-a', buyerSubject: 'owner-b' }],
+    ['non-owner', { tenantId: 'tenant-a', buyerSubject: 'unassigned' }],
+  ])
+  const run = createPurchaseHandler({ db, authenticate: async (token) => auth.get(token) ?? null })
+  const call = (token, path, body) => run(new Request('https://store.example/v1/store/merchants/' + path, {
+    method: body === undefined ? 'GET' : 'PUT',
+    headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }))
+  const count = (token, expected_revision, units, country_code = 'NG', path = 'm1/inventory/guide') =>
+    call(token, path, { country_code, expected_revision, units, changed_by: 'ignored', tenant_id: 'ignored' })
+  const list = async (token, country = 'NG', merchant = 'm1') =>
+    (await call(token, merchant + '/drafts?country=' + country)).json()
+  return { db, sql, call, count, list }
+}
+
+test('merchant stock distinguishes untracked and zero and retains a server-attributed history', async t => {
+  const { sql, count, list } = stockFixture(t)
+  assert.deepEqual((await list('a')).items.map(({stock_units, stock_revision}) => [stock_units, stock_revision]), [[null,0]])
+  const first = await count('a', 0, 8)
+  assert.equal(first.status, 200)
+  assert.deepEqual(await first.json(), { sku: 'guide', country_code: 'NG', stock_revision: 1, stock_units: 8 })
+  assert.equal((await count('a', 1, 0)).status, 200)
+  assert.equal((await list('a')).items[0].stock_units, 0)
+  assert.equal((await count('a', 2, null)).status, 200)
+  assert.equal((await list('a')).items[0].stock_units, null)
+  assert.deepEqual(sql.prepare('SELECT revision,units,changed_by FROM store_inventory_counts ORDER BY revision')
+    .all().map(x => [x.revision,x.units,x.changed_by]), [[1,8,'owner-a'],[2,0,'owner-a'],[3,null,'owner-a']])
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM central_pay_orders').get().count, 0)
+})
+
+test('merchant stock cannot cross country, merchant, tenant or ownership boundaries', async t => {
+  const { sql, count, list } = stockFixture(t)
+  assert.equal((await count(null, 0, 15)).status, 401)
+  assert.equal((await count('same-tenant-other', 0, 15)).status, 404)
+  assert.equal((await count('non-owner', 0, 15)).status, 404)
+  assert.equal((await count('a', 0, 15, 'NG', 'm2/inventory/guide')).status, 404)
+  assert.equal((await count('a', 0, 7)).status, 200)
+  assert.equal((await count('b', 0, 17)).status, 200)
+  assert.equal((await count('a', 0, 27, 'GH')).status, 200)
+  assert.equal((await list('a')).items[0].stock_units, 7)
+  assert.equal((await list('b')).items[0].stock_units, 17)
+  assert.equal((await list('a','GH')).items[0].stock_units, 27)
+  assert.equal((await list('same-tenant-other','NG','m2')).items[0].stock_units, null)
+  sql.exec("UPDATE store_merchant_owners SET active=0 WHERE tenant_id='tenant-a' AND merchant_id='m1'")
+  assert.equal((await count('a', 1, 10)).status, 404)
+  assert.deepEqual((await list('a')).items, [])
+})
+
+test('inventory rejects stale, malformed and missing-SKU writes without duplicating history', async t => {
+  const { sql, count, list } = stockFixture(t)
+  for (const units of [-1, 0.5, 1_000_001, '4', undefined]) assert.equal((await count('a', 0, units)).status, 400)
+  assert.equal((await count('a', -1, 4)).status, 400)
+  assert.equal((await count('a', 0, 4, 'ng')).status, 400)
+  assert.equal((await count('a', 0, 4, 'NG', 'm1/inventory/missing')).status, 404)
+  const replies = await Promise.all([count('a', 0, 2), count('a', 0, 3)])
+  assert.deepEqual(replies.map(r => r.status).sort(), [200,404])
+  assert.equal((await list('a')).items[0].stock_revision, 1)
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM store_inventory_counts').get().count, 1)
+})
+
+test('receipt route reads a fresh Pay result for the buyer only and never opens storage', async t => {
+  const { db, sql, verify } = await downloadFixture(t)
+  await verify()
+  await grantPurchaseEntitlement(db, request)
+  let lookups = 0
+  let payment = succeededPayment
+  let receipt = {
+    receipt_id: 'receipt-1', amount_minor: 2500, currency: 'NGN',
+    occurred_at: '2026-12-15T12:00:00Z', external_reference: 'fixture-ref',
+    merchant_name: 'DomisLink', internal_provider_payload: 'do-not-disclose',
+  }
+  const handle = createPurchaseHandler({
+    db,
+    authenticate: async token => ({
+      buyer: request,
+      otherBuyer: { ...request, buyerSubject: 'buyer-b' },
+      otherTenant: { ...request, tenantId: 'tenant-b' },
+    })[token],
+    pay: { async paymentStatus(id) {
+      assert.equal(id, succeededPayment.id)
+      lookups++
+      return { payment, receipt }
+    } },
+    files: { get() { assert.fail('receipt must not read private files') } },
+  })
+  const get = token => handle(new Request('https://store.example/v1/store/orders/order-1/receipt', {
+    headers: token ? { Authorization: 'Bearer ' + token } : {},
+  }))
+  assert.equal((await get()).status, 401)
+  assert.equal((await get('otherBuyer')).status, 404)
+  assert.equal((await get('otherTenant')).status, 404)
+  assert.equal(lookups, 0)
+
+  const result = await get('buyer')
+  assert.equal(result.status, 200)
+  assert.equal(result.headers.get('Cache-Control'), 'private, no-store')
+  const { internal_provider_payload: _private, ...publicReceipt } = receipt
+  assert.deepEqual(await result.json(), { order_id: request.orderId, ...publicReceipt })
+
+  receipt = { ...receipt, amount_minor: 2538 }
+  assert.equal((await get('buyer')).status, 404)
+  payment = { ...payment, status: 'refunded' }
+  assert.equal((await get('buyer')).status, 404)
+  assert.ok(sql.prepare('SELECT revoked_at FROM store_purchase_entitlements').get().revoked_at)
+  assert.equal((await get('buyer')).status, 404)
+  assert.equal(lookups, 3)
+})

@@ -1039,9 +1039,23 @@
 .cart-overlay {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+}
+
+.cart-overlay[open] {
   display: flex;
   justify-content: flex-end;
+}
+
+.cart-overlay::backdrop {
   background: rgba(27, 39, 31, .36);
 }
 

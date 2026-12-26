@@ -1,0 +1,67 @@
+import { readFile, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const identifier = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)
+
+function stagingName(value) {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,53}-staging$/.test(value)
+}
+
+export function createStagingConfig(input, apiDir) {
+  const { accountId, workerName, databaseName, databaseId, bucketName, payService,
+    tenantId, oidcClientId, payClientId } = input ?? {}
+  const sandboxCheckout = input?.enableSandboxCheckout === true
+  if (!/^[a-f0-9]{32}$/.test(accountId ?? '') ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(databaseId ?? '') ||
+      ![workerName, databaseName, bucketName].every(stagingName) ||
+      ![tenantId, oidcClientId].every(identifier) ||
+      (sandboxCheckout && (!stagingName(payService) || !identifier(payClientId)))) {
+    throw new Error('Supply the existing staging resource names, account and D1 IDs, and client configuration')
+  }
+  if (sandboxCheckout && workerName === payService) throw new Error('Store and Pay must use distinct staging Workers')
+
+  return {
+    name: workerName,
+    account_id: accountId,
+    main: resolve(apiDir, 'worker.mjs'),
+    compatibility_date: '2026-07-30',
+    workers_dev: false,
+    preview_urls: false,
+    ...(input.includeBuyerAssets === true ? {
+      assets: {
+        directory: resolve(apiDir, '../web/dist'),
+        not_found_handling: 'single-page-application',
+        run_worker_first: ['/v1/store/*', '/health', '/ready'],
+      },
+    } : {}),
+    vars: {
+      STORE_TENANT_ID: tenantId,
+      STORE_OIDC_CLIENT_ID: oidcClientId,
+      ...(sandboxCheckout ? { PAY_CLIENT_ID: payClientId } : {}),
+      STORE_CHECKOUT_MODE: sandboxCheckout ? 'sandbox' : 'disabled',
+      STORE_REFUND_SWEEP_ENABLED: 'false',
+    },
+    d1_databases: [{
+      binding: 'STORE_DB',
+      database_name: databaseName,
+      database_id: databaseId,
+      migrations_dir: resolve(apiDir, 'migrations'),
+    }],
+    r2_buckets: [{ binding: 'STORE_DOWNLOADS', bucket_name: bucketName }],
+    services: sandboxCheckout ? [{ binding: 'PAY_SANDBOX', service: payService }] : [],
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    const [inputPath, outputPath] = process.argv.slice(2)
+    if (!inputPath || !outputPath) throw new Error('Usage: node scripts/store-staging-config.mjs input.json output.json')
+    const input = JSON.parse(await readFile(inputPath, 'utf8'))
+    const config = createStagingConfig(input, fileURLToPath(new URL('../apps/api/', import.meta.url)))
+    await writeFile(outputPath, JSON.stringify(config, null, 2) + '\n', { flag: 'wx' })
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
+}
