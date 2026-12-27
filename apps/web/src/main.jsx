@@ -11,3 +11,10 @@ createRoot(document.getElementById('root')).render(
     {storeClientId && window.location.pathname === '/account' ? <StoreAccount clientId={storeClientId} /> : <App />}
   </StrictMode>,
 )
+
+// Register only the production build and leave all account/API traffic online-only.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/service-worker.js').catch(() => {})
+  }, { once: true })
+}

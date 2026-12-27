@@ -1554,3 +1554,19 @@
     transition-duration: .01ms !important;
   }
 }
+
+.install-store {
+  padding: .35rem .7rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-height: 36px;
+}
+.install-store:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+@media (max-width: 640px) {
+  .announcement { flex-wrap: wrap; gap: .4rem; }
+  .install-store { min-height: 44px; }
+}

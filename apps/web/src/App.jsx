@@ -137,6 +137,35 @@ function App() {
   const [cart, setCart] = useState(getSavedCart)
   const cartDialog = useRef(null)
   const [notice, setNotice] = useState('')
+  const [installPrompt, setInstallPrompt] = useState(null)
+  const [standalone, setStandalone] = useState(() => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true)
+
+  useEffect(() => {
+    function onInstallPrompt(event) {
+      event.preventDefault()
+      setInstallPrompt(event)
+    }
+    function onInstalled() {
+      setStandalone(true)
+      setInstallPrompt(null)
+    }
+    window.addEventListener('beforeinstallprompt', onInstallPrompt)
+    window.addEventListener('appinstalled', onInstalled)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onInstallPrompt)
+      window.removeEventListener('appinstalled', onInstalled)
+    }
+  }, [])
+
+  async function installStore() {
+    if (!installPrompt) {
+      setNotice('Use your browser menu to install or add Webstore to your home screen, if supported.')
+      return
+    }
+    try { await installPrompt.prompt() }
+    catch { setNotice('Installation is unavailable in this browser right now.') }
+    finally { setInstallPrompt(null) }
+  }
 
   useEffect(() => {
     try {
@@ -212,7 +241,8 @@ function App() {
     <div className="store">
       <div className="announcement">
         <span>Little things, made with love.</span>
-        <span>Preview catalog — purchases unavailable <span aria-hidden="true">↗</span></span>
+        <span>Preview catalog — purchases unavailable</span>
+        {!standalone && <button type="button" className="install-store" onClick={installStore}>Install app</button>}
       </div>
 
       <header className="site-header">
