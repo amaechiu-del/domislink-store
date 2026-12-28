@@ -34,3 +34,20 @@ export function decideReseller(db, identity, slug, input) {
  AND slug=? AND state=? AND ${isReviewer} RETURNING ${output}`)
  .bind(input.state,identity.buyerSubject,identity.tenantId,slug,prior[input.state],identity.buyerSubject,identity.buyerSubject).first()
 }
+
+// Aggregate sandbox evidence only. Do not report revenue, commission, or buyer data.
+export async function resellerSales(db,identity){
+ const own=await getReseller(db,identity)
+ if(own?.state!=='approved')return null
+ const {results}=await db.prepare(`SELECT orders.country_code,orders.currency,COUNT(*) AS verified_sales
+ FROM central_pay_orders orders
+ JOIN store_sandbox_checkout_sessions checkout USING(tenant_id,order_id)
+ JOIN store_verified_purchases purchase USING(tenant_id,order_id)
+ JOIN store_reseller_storefronts agent ON agent.tenant_id=orders.tenant_id AND agent.agent_subject=orders.reseller_subject
+ WHERE orders.tenant_id=? AND orders.reseller_subject=? AND agent.state='approved'
+ AND purchase.refunded_at IS NULL AND purchase.intent_id=orders.central_intent_id
+ AND purchase.sku=orders.sku AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
+ GROUP BY orders.country_code,orders.currency ORDER BY orders.country_code,orders.currency`)
+ .bind(identity.tenantId,identity.buyerSubject).all()
+ return {slug:own.slug,evidence:'sandbox_only',commission_configured:false,items:results}
+}

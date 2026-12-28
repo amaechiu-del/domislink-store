@@ -86,3 +86,13 @@ test('global-account enrollment requires explicit confirmation and re-verifies m
  assert.equal(writes,1)
  assert.deepEqual(await prepareStoreSession('valid-token'),{token:'valid-token',sandboxCheckout:false})
 })
+
+
+test('referral persists through fixed SSO callback and rejects duplicate or invalid inputs',async()=>{
+ const {carryStoreReferral}=await import('../apps/web/src/store-session.js')
+ const map=new Map(),storage={getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}
+ assert.equal(carryStoreReferral(new URLSearchParams('agent=lagos-agent'),storage),'lagos-agent')
+ assert.equal(carryStoreReferral(new URLSearchParams('code=abc&state=def'),storage),'lagos-agent')
+ assert.equal(carryStoreReferral(new URLSearchParams('agent=x&agent=y'),storage),null)
+ assert.equal(carryStoreReferral(new URLSearchParams('agent=%2Fforged'),storage),null)
+})

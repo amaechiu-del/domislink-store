@@ -1,6 +1,14 @@
 const issuer = 'https://sso.domislink.com'
 const pendingKey = 'domislink-store-pkce'
 const callback = () => new URL('/account', window.location.origin).href
+export const storeReferralKey='domislink-store-referral'
+export const validStoreReferral=value=>typeof value==='string'&&value.length>=3&&value.length<=40&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)
+export function carryStoreReferral(query,storage){
+ const entries=query.getAll('agent')
+ if(entries.length){if(entries.length===1&&validStoreReferral(entries[0]))storage.setItem(storeReferralKey,entries[0]);else storage.removeItem(storeReferralKey)}
+ const saved=storage.getItem(storeReferralKey)
+ return validStoreReferral(saved)?saved:null
+}
 const validToken = token => typeof token === 'string' && token.length > 0 && token.length <= 16384 && !/[\s,]/.test(token)
 
 function base64url(bytes) {
@@ -8,6 +16,7 @@ function base64url(bytes) {
 }
 
 export async function beginStoreSignIn(clientId) {
+  carryStoreReferral(new URL(window.location.href).searchParams,sessionStorage)
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const state = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const nonce = base64url(crypto.getRandomValues(new Uint8Array(32)))
@@ -92,7 +101,7 @@ export async function verifyStoreSession(token) {
   if (!response.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) throw new Error('Store account service is not connected.')
   const result = await response.json()
   if (result?.authenticated !== true || typeof result.sandbox_checkout !== 'boolean') throw new Error('Store account service is not connected.')
-  return { token, sandboxCheckout: result.sandbox_checkout, ...(result.public_catalog===true?{publicCatalog:true}:{}), ...(result.merchant_assets === true && result.sandbox_checkout ? { merchantAssets: true } : {}) }
+  return { token, sandboxCheckout: result.sandbox_checkout, ...(result.resellers===true?{resellers:true}:{}), ...(result.public_catalog===true?{publicCatalog:true}:{}), ...(result.merchant_assets === true && result.sandbox_checkout ? { merchantAssets: true } : {}) }
 }
 
 // Only an explicit click can create the buyer membership. Keep the pending token

@@ -38,6 +38,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0024_catalog_discovery_metadata.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0025_order_quote_cancellation.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0026_public_catalog_visibility.sql', import.meta.url), 'utf8'))
+  for(const name of ['0027_reseller_storefronts.sql','0028_reseller_quote_attribution.sql']) sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -1376,4 +1377,39 @@ test('public showcase requires owner consent plus independent approval, never ex
  assert.deepEqual(await items(),[])
  assert.equal(sql.prepare("SELECT COUNT(*) count FROM store_public_catalog_events WHERE tenant_id='tenant-a'").get().count,6)
  assert.equal(infoCalls,0)
+})
+
+test('quotes snapshot only approved same-tenant active agent; reject forged, self and replay changes',async t=>{
+ const {db,sql}=fixture(t)
+ sql.exec(`INSERT INTO store_buyer_memberships VALUES('tenant-a','agent-a',1),('tenant-b','agent-b',1),('tenant-a','agent-off',0),('tenant-a','buyer-a',1);
+ INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state) VALUES
+ ('tenant-a','agent-a','agent-a','approved'),('tenant-b','agent-b','agent-b','approved'),
+ ('tenant-a','agent-off','agent-off','approved'),('tenant-a','buyer-a','self-agent','approved');`)
+ for(const slug of ['forged-slug','agent-b','agent-off','self-agent']) await assert.rejects(createPayOrder(db,{...request,resellerSlug:slug}),/product_unavailable/)
+ const result=await createPayOrder(db,{...request,resellerSlug:'agent-a'})
+ assert.equal(result.reseller_slug,'agent-a')
+ assert.equal(sql.prepare('SELECT reseller_subject FROM central_pay_orders').get().reseller_subject,'agent-a')
+ await assert.rejects(createPayOrder(db,request),/order_conflict/)
+ assert.throws(()=>sql.exec("UPDATE central_pay_orders SET reseller_slug='other-agent'"),/immutable/)
+ sql.exec("UPDATE store_reseller_storefronts SET state='suspended' WHERE slug='agent-a'")
+ assert.deepEqual(await createPayOrder(db,{...request,resellerSlug:'agent-a'}),result)
+ await assert.rejects(createPayOrder(db,{...request,orderId:'new',resellerSlug:'agent-a'}),/product_unavailable/)
+})
+
+
+test('agent sales evidence counts only matching verified unrefunded sandbox orders without buyer data',async t=>{
+ const {db,sql}=fixture(t)
+ sql.exec(`INSERT INTO store_buyer_memberships VALUES('tenant-a','agent-a',1);
+ INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state) VALUES ('tenant-a','agent-a','agent-a','approved');`)
+ await createPayOrder(db,{...request,resellerSlug:'agent-a'})
+ const {resellerSales}=await import('./reseller-storefronts.mjs')
+ const identity={tenantId:'tenant-a',buyerSubject:'agent-a'}
+ assert.deepEqual((await resellerSales(db,identity)).items,[])
+ sql.exec(`UPDATE central_pay_orders SET central_intent_id='intent-test';
+ INSERT INTO store_sandbox_checkout_sessions (tenant_id,order_id,buyer_email) VALUES('tenant-a','order-1','private@example.invalid');
+ INSERT INTO store_verified_purchases (tenant_id,order_id,intent_id,sku,amount_minor,currency) VALUES('tenant-a','order-1','intent-test','demo',2500,'NGN');`)
+ assert.deepEqual(JSON.parse(JSON.stringify(await resellerSales(db,identity))),{slug:'agent-a',evidence:'sandbox_only',commission_configured:false,items:[{country_code:'NG',currency:'NGN',verified_sales:1}]})
+ assert.equal(await resellerSales(db,{tenantId:'tenant-b',buyerSubject:'agent-a'}),null)
+ sql.exec("UPDATE store_verified_purchases SET refunded_at=CURRENT_TIMESTAMP")
+ assert.deepEqual((await resellerSales(db,identity)).items,[])
 })

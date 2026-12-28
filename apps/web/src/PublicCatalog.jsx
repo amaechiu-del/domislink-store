@@ -39,6 +39,6 @@ export default function PublicCatalog(){
    <strong>{displayMoney(item)}</strong><span className="product-rating">Published showcase · No checkout</span>
   </article>)}</div>:<p>No approved products published in this market yet.</p>)}
   {page?.next_cursor&&<button type="button" disabled={busy} className="add-button" onClick={()=>load(page.next_cursor)}>More products</button>}
-  <p><a href="/account">DomisLink buyer and merchant accounts</a></p>
+  <p><a href={page?.agent_slug?'/account?'+new URLSearchParams({agent:page.agent_slug}):'/account'}>DomisLink buyer and merchant accounts</a></p>
  </section>
 }
