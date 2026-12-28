@@ -1,3 +1,4 @@
+import { createRegistryReader } from './commerce/central-registry.mjs'
 import { storeHealth } from './commerce/store-health.mjs'
 import { createStoreAuthentication, ssoOrigin } from './commerce/central-sso.mjs'
 import { sweepStoreRefunds } from './commerce/purchase-reconciliation.mjs'
@@ -69,7 +70,7 @@ export function createStoreWorker(fetcher = fetch) {
       })
       const { pay, sandboxCheckout } = createPayClient(env, fetcher)
       return createPurchaseHandler({
-        db, pay, files: env.STORE_DOWNLOADS, authenticate, sandboxCheckout,
+        db, pay, files: env.STORE_DOWNLOADS, authenticate, sandboxCheckout, registry: createRegistryReader(env,fetcher),
         merchantAssets: env.STORE_MERCHANT_ASSETS_ENABLED==='true' && typeof env.STORE_DOWNLOADS?.get==='function' && typeof env.STORE_DOWNLOADS?.head==='function' && typeof env.STORE_DOWNLOADS?.put==='function' && typeof env.STORE_DOWNLOADS?.delete==='function',
       })(request)
     },

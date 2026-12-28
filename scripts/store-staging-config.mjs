@@ -12,6 +12,11 @@ export function createStagingConfig(input, apiDir) {
   const { accountId, workerName, databaseName, databaseId, bucketName, payService,
     tenantId, oidcClientId, payClientId } = input ?? {}
   const sandboxCheckout = input?.enableSandboxCheckout === true
+  const registryEnabled=input?.enableRegistry===true
+  if(input?.enableMerchantAssets===true&&!sandboxCheckout) throw new Error('Merchant asset upload requires isolated sandbox checkout')
+  if(registryEnabled && (!stagingName(input.registryService) || input.registryService===workerName || (sandboxCheckout && input.registryService===payService) ||
+    !identifier(input.registryClientId) || !/^[a-z][a-z0-9-]{1,63}$/.test(input.registryServiceId??'')))
+    throw new Error('Supply existing isolated Registry binding and scoped client configuration')
   if (!/^[a-f0-9]{32}$/.test(accountId ?? '') ||
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(databaseId ?? '') ||
       ![workerName, databaseName, bucketName].every(stagingName) ||
@@ -41,6 +46,8 @@ export function createStagingConfig(input, apiDir) {
       ...(sandboxCheckout ? { PAY_CLIENT_ID: payClientId } : {}),
       STORE_CHECKOUT_MODE: sandboxCheckout ? 'sandbox' : 'disabled',
       STORE_REFUND_SWEEP_ENABLED: 'false',
+      ...(registryEnabled?{STORE_REGISTRY_ENABLED:'true',REGISTRY_CLIENT_ID:input.registryClientId,REGISTRY_SERVICE_ID:input.registryServiceId}:{}),
+      ...(sandboxCheckout && input.enableMerchantAssets===true?{STORE_MERCHANT_ASSETS_ENABLED:'true'}:{}),
     },
     d1_databases: [{
       binding: 'STORE_DB',
@@ -49,7 +56,8 @@ export function createStagingConfig(input, apiDir) {
       migrations_dir: resolve(apiDir, 'migrations'),
     }],
     r2_buckets: [{ binding: 'STORE_DOWNLOADS', bucket_name: bucketName }],
-    services: sandboxCheckout ? [{ binding: 'PAY_SANDBOX', service: payService }] : [],
+    services: [...(sandboxCheckout ? [{ binding: 'PAY_SANDBOX', service: payService }] : []),
+      ...(registryEnabled?[{binding:'REGISTRY',service:input.registryService}]:[])],
   }
 }
 

@@ -11,6 +11,7 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
   const [notice, setNotice] = useState('')
   const [dashboard,setDashboard]=useState(null)
   const [assets,setAssets]=useState(null)
+  const [fulfillment,setFulfillment]=useState(null)
   const path = '/v1/store/merchants/' + encodeURIComponent(merchant)
   const code = country.toUpperCase()
 
@@ -54,6 +55,10 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
     }
   }
 
+  async function loadFulfillment(after='') {
+    const page=await read(path+'/fulfillment?'+new URLSearchParams({country:code,after}))
+    setFulfillment(previous=>after?{...page,items:[...previous.items,...page.items]}:page)
+  }
   async function loadAssets(after='') {
     const page=await read(path+'/assets?'+new URLSearchParams({country:code,after}))
     setAssets(previous=>after?{...page,items:[...previous.items,...page.items]}:page)
@@ -65,9 +70,9 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
       throw new Error('Choose a 1-byte to 5 MB file with a simple filename (letters, numbers, dots, underscores or hyphens).')
     }
     await request(path+'/assets/'+encodeURIComponent(item.submission_id),{
-      method:'PUT',headers:{'Content-Type':'application/octet-stream','X-Store-Filename':file.name},body:file,
+      method:'PUT',headers:{'Content-Type':'application/octet-stream','X-Store-Filename':file.name,'X-Store-Expected-Revision':String(assets?.items.find(asset=>asset.submission_id===item.submission_id)?.revision??0)},body:file,
     })
-    setNotice('Private file uploaded for independent review. It is not available to buyers yet.')
+    setNotice('Private file revision uploaded for independent review. Previous approved versions remain intact.')
     await loadAssets()
   }
 
@@ -75,8 +80,15 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
     <div>
       <h3>Catalog for {merchant}</h3>
       <label>Merchant catalog country <input maxLength={2} value={country} disabled={busy}
-        onChange={event => { setCountry(event.target.value); setDrafts(null); setSubmissions(null); setDashboard(null); setAssets(null); setNotice('') }} /></label>
+        onChange={event => { setCountry(event.target.value); setDrafts(null); setSubmissions(null); setDashboard(null); setAssets(null); setFulfillment(null); setNotice('') }} /></label>
       <h3>Merchant dashboard</h3>
+      <button disabled={busy} onClick={()=>run(()=>loadFulfillment())}>Load order fulfillment</button>
+      {fulfillment && <ul>{fulfillment.items.map(item=><li key={item.order_id}>
+        <span>{item.sku} · {item.currency} {item.amount_minor} minor units · {item.delivery_status.replaceAll('_',' ')}</span>
+        <code>{item.order_id}</code>
+      </li>)}</ul>}
+      {fulfillment && !fulfillment.items.length && <p>No recorded sandbox orders.</p>}
+      {fulfillment?.next_cursor && <button disabled={busy} onClick={()=>run(()=>loadFulfillment(fulfillment.next_cursor))}>More orders</button>}
       <button disabled={busy} onClick={()=>run(async()=>setDashboard(await read(path+'/dashboard?'+new URLSearchParams({country:code}))))}>Refresh dashboard</button>
       {dashboard && <div>
         <p>Drafts: {dashboard.drafts} · Awaiting review: {dashboard.awaiting_review} · Sandbox listings: {dashboard.sandbox_listings}</p>
@@ -128,7 +140,7 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
           <span>{item.title} · {item.withdrawn_at ? 'Withdrawn' : item.decision ?? 'Awaiting review'}</span>
           {merchantAssets && item.decision==='approved' && !item.withdrawn_at &&
             <form onSubmit={event=>{event.preventDefault();run(()=>upload(event,item))}}>
-              <label>Private digital file (max 5 MB)<input name="asset" type="file" required disabled={busy}/></label>
+              <label>Private digital file (max 5 MB; load latest files before revising)<input name="asset" type="file" required disabled={busy}/></label>
               <button disabled={busy}>Upload for review</button>
             </form>}
           {!item.decision && !item.withdrawn_at && <button disabled={busy} onClick={() => run(async () => {
@@ -144,7 +156,7 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
         <h3>Private digital files</h3>
         <button disabled={busy} onClick={()=>run(()=>loadAssets())}>Check uploaded files</button>
         {assets && <ul>{assets.items.map(item=><li key={item.submission_id}>
-          <span>{item.filename} · {item.size_bytes} bytes · {item.reviewed_at?'Approved':'Awaiting asset review'}</span>
+          <span>{item.filename} · Revision {item.revision} · {item.size_bytes} bytes · {item.decision}</span>
         </li>)}</ul>}
         {assets?.next_cursor && <button disabled={busy} onClick={()=>run(()=>loadAssets(assets.next_cursor))}>More files</button>}
       </div>}
@@ -348,7 +360,7 @@ function AssetReviewer({busy,run,read,request}) {
   const [page,setPage]=useState(null)
   const [inspected,setInspected]=useState(null)
   const path='/v1/store/merchant-asset-reviews'
-  const itemPath=item=>path+'/'+encodeURIComponent(item.merchant_id)+'/'+encodeURIComponent(item.submission_id)
+  const itemPath=item=>path+'/'+encodeURIComponent(item.merchant_id)+'/'+encodeURIComponent(item.submission_id)+'/'+item.revision
   async function load(after='') {
     const result=await read(path+'?'+new URLSearchParams({after}))
     setPage(previous=>after?{...result,items:[...previous.items,...result.items]}:result)
@@ -363,8 +375,8 @@ function AssetReviewer({busy,run,read,request}) {
     setTimeout(()=>URL.revokeObjectURL(url),1000)
     setInspected(itemPath(item))
   }
-  async function approve(item) {
-    await read(itemPath(item),{method:'PUT'})
+  async function decide(item,decision) {
+    await read(itemPath(item),send('PUT',{decision}))
     setInspected(null)
     await load()
   }
@@ -373,11 +385,14 @@ function AssetReviewer({busy,run,read,request}) {
     <p>Download and inspect the file independently before approving. Files are untrusted; do not execute unknown content.</p>
     <button disabled={busy} onClick={()=>run(()=>load())}>Load file reviews</button>
     {page && <ul>{page.items.map(item=><li key={item.merchant_id+item.submission_id}>
-      <span>{item.title} · {item.filename} · {item.size_bytes} bytes</span>
+      <span>{item.title} · {item.filename} · Revision {item.revision} · {item.size_bytes} bytes</span>
       <button disabled={busy} onClick={()=>run(()=>inspect(item))}>Download for review</button>
       {inspected===itemPath(item) && <button disabled={busy} onClick={()=>{
-        if(window.confirm('I have independently inspected this file and approve it for sandbox delivery.')) run(()=>approve(item))
+        if(window.confirm('I have independently inspected this file and approve it for sandbox delivery.')) run(()=>decide(item,'approved'))
       }}>Approve digital file</button>}
+      <button disabled={busy} onClick={()=>{
+        if(window.confirm('Reject this file revision? Previous approved files remain available.')) run(()=>decide(item,'rejected'))
+      }}>Reject revision</button>
     </li>)}</ul>}
     {page?.next_cursor && <button disabled={busy} onClick={()=>run(()=>load(page.next_cursor))}>More reviews</button>}
   </div>
@@ -386,6 +401,7 @@ function AssetReviewer({busy,run,read,request}) {
 export default function StoreMerchant({ busy, run, read, request, sandboxCheckout, merchantAssets }) {
   const [access, setAccess] = useState(null)
   const [merchant, setMerchant] = useState('')
+  const [ecosystem,setEcosystem]=useState(null)
   async function load(after = '') {
     const page = await read('/v1/store/merchant-access?' + new URLSearchParams({ after }))
     setAccess(previous => after ? { ...page, merchants: [...previous.merchants, ...page.merchants] } : page)
@@ -405,6 +421,17 @@ export default function StoreMerchant({ busy, run, read, request, sandboxCheckou
       )}
       {access?.next_cursor && <button disabled={busy} onClick={() => run(() => load(access.next_cursor))}>More merchants</button>}
       {merchant && <CatalogMerchant key={merchant} merchant={merchant} busy={busy} run={run} read={read} request={request} merchantAssets={merchantAssets} />}
+      {access?.reviewer && <div>
+        <h3>Central ecosystem registration</h3>
+        <button disabled={busy} onClick={()=>run(async()=>setEcosystem(await read('/v1/store/ecosystem')))}>Check Central Registry</button>
+        {ecosystem && <p role="status">{{
+          record_matched:'Central Registry record matches this Webstore repository and canonical domain.',
+          not_configured:'Central Registry binding or credentials are not configured.',
+          not_registered:'Webstore record not found.',
+          registration_mismatch:'Registry record does not match Webstore.',
+          unavailable:'Central Registry cannot be verified now.',
+        }[ecosystem.registry]??'Registration unverified.'}</p>}
+      </div>}
       {access?.reviewer && <MerchantManagement busy={busy} run={run} read={read} />}
       {access?.reviewer && merchantAssets && <AssetReviewer busy={busy} run={run} read={read} request={request} />}
       {access?.reviewer && <CatalogReviewer busy={busy} run={run} read={read} />}

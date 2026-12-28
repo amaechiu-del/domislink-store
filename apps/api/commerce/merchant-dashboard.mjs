@@ -31,3 +31,30 @@ export async function merchantDashboard(db,identity,merchantId,country) {
   if (!await db.prepare(`SELECT 1 WHERE ${access}`).bind(...args.slice(0,3)).first()) return null
   return {country_code:country, ...counts, sales:results, scope:'sandbox_recorded_orders'}
 }
+
+// Merchant fulfillment queue never returns buyer identity, payment references,
+// private object keys, or another merchant's orders.
+export async function listMerchantFulfillment(db,identity,merchantId,country,after) {
+  const {results}=await db.prepare(`SELECT orders.order_id,orders.sku,orders.currency,
+    orders.amount_minor,purchase.verified_at,
+    CASE WHEN purchase.refunded_at IS NOT NULL OR grant_row.revoked_at IS NOT NULL THEN 'revoked'
+      WHEN purchase.intent_id IS NULL THEN 'payment_unverified'
+      WHEN grant_row.order_id IS NOT NULL THEN 'granted'
+      WHEN EXISTS (SELECT 1 FROM store_merchant_asset_revisions AS asset
+        WHERE asset.tenant_id=orders.tenant_id AND asset.merchant_id=orders.sandbox_merchant_id
+        AND asset.submission_id=orders.sandbox_submission_id AND asset.decision='approved'
+        AND (orders.sandbox_asset_revision IS NULL OR asset.revision=orders.sandbox_asset_revision))
+      THEN 'claim_required' ELSE 'file_pending' END AS delivery_status
+    FROM central_pay_orders AS orders
+    LEFT JOIN store_verified_purchases AS purchase
+      ON purchase.tenant_id=orders.tenant_id AND purchase.order_id=orders.order_id
+      AND purchase.intent_id=orders.central_intent_id AND purchase.sku=orders.sku
+      AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
+    LEFT JOIN store_purchase_entitlements AS grant_row ON grant_row.tenant_id=orders.tenant_id
+      AND grant_row.order_id=orders.order_id AND grant_row.buyer_subject=orders.buyer_subject
+    WHERE orders.tenant_id=?1 AND orders.sandbox_merchant_id=?2 AND orders.country_code=?4
+      AND orders.sandbox_submission_id IS NOT NULL AND orders.order_id>?5 AND ${access}
+    ORDER BY orders.order_id LIMIT 26`).bind(identity.tenantId,merchantId,identity.buyerSubject,country,after).all()
+  const items=results.slice(0,25)
+  return {items,next_cursor:results.length>25?items.at(-1).order_id:null}
+}

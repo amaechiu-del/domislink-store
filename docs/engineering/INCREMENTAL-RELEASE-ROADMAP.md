@@ -4,7 +4,7 @@ Owner approval: deploy now, connect existing Pay, and release incrementally as d
 
 ## Release sequence
 1. Recover and verify existing Store frontend build; inspect existing Cloudflare deployment ownership before changing configuration.
-2. Deploy catalog-preview release to store.domislink.com using existing infrastructure. Clearly identify demo inventory; checkout disabled.
+2. Deploy catalog-preview release to webstore.domislink.com using existing infrastructure. Clearly identify demo inventory; checkout disabled.
 3. Connect server-side Store integration to existing pay.domislink.com and sso.domislink.com. Reuse Pay catalog, service identity, idempotency and verified status contracts. Never expose secrets or accept client prices.
 4. Implement persistent catalog, merchant ownership, orders, D1/R2 fulfilment and verified purchase entitlements. Enable checkout only after authenticated sandbox and fulfilment acceptance, with separate explicit approval for live payments.
 5. Continue CA-EXEC001–200 in dependency-ordered batches; independently release accepted increments without waiting for unrelated blockers.
@@ -17,3 +17,6 @@ Branch review/ca-com0001-0030-store; frontend root apps/web; npm run build; outp
 
 ## Current gates
 Authenticated Cloudflare access and actual frontend build verification pending. Store checkout integration not mounted. No deployment or live payment activation verified. Earlier reported local pricing test result requires independent runtime revalidation. Continue independent implementation while deployment access is pending.
+
+## December 28 update
+Review branch now includes 21 local migration files, merchant onboarding/access, stock, review, sandbox checkout, buyer fulfillment and immutable merchant asset revisions. Central Registry bootstrap manifest and guarded reader use the existing central service. Hosted preview, staging bindings, SSO registration, migration acceptance and production deployment remain unverified. Native Android packages are excluded: the Store is an installable browser PWA.

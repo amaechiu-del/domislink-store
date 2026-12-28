@@ -27,7 +27,8 @@ export const expectedMigrations = [
   "0017_merchant_onboarding.sql",
   "0018_merchant_access_history.sql",
   "0019_merchant_sales_attribution.sql",
-  "0020_private_merchant_assets.sql"
+  "0020_private_merchant_assets.sql",
+  "0021_merchant_asset_revisions.sql"
 ]
 export const expectedTables = [
   "central_pay_orders",
@@ -41,6 +42,7 @@ export const expectedTables = [
   "store_inventory_counts",
   "store_merchant_access_history",
   "store_merchant_applications",
+  "store_merchant_asset_revisions",
   "store_merchant_assets",
   "store_merchant_owners",
   "store_pay_catalog_observations",

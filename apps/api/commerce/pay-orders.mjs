@@ -11,9 +11,12 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
   // Snapshot the configured price and persist the key before any call to Pay.
   await db.prepare(`
     INSERT INTO central_pay_orders (
-      tenant_id, order_id, sku, product_id, country_code, idempotency_key, amount_minor, currency, buyer_subject, sandbox_submission_id, sandbox_merchant_id
+      tenant_id, order_id, sku, product_id, country_code, idempotency_key, amount_minor, currency, buyer_subject, sandbox_submission_id, sandbox_merchant_id, sandbox_asset_revision
     )
-    SELECT tenant_id, ?, sku, product_id, country_code, ?, amount_minor, currency, ?, sandbox_submission_id, sandbox_merchant_id
+    SELECT tenant_id, ?, sku, product_id, country_code, ?, amount_minor, currency, ?, sandbox_submission_id, sandbox_merchant_id,
+      (SELECT MAX(revision) FROM store_merchant_asset_revisions AS asset WHERE asset.tenant_id=store_catalog.tenant_id
+        AND asset.merchant_id=store_catalog.sandbox_merchant_id AND asset.submission_id=store_catalog.sandbox_submission_id
+        AND asset.decision='approved')
     FROM store_catalog
     WHERE tenant_id = ? AND sku = ? AND country_code = ? AND enabled = 1 AND (sandbox_submission_id IS NULL OR ? = 1)
     ON CONFLICT (tenant_id, order_id) DO NOTHING

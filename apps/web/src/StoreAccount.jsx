@@ -252,18 +252,12 @@ export default function StoreAccount({ clientId }) {
                   file_pending: 'Payment recorded. The merchant file is not available yet.',
                 }[delivery]}</p>}
                 {order.status !== 'refunded' && <button disabled={busy} onClick={() => run(async () => {
-                  try {
-                    await storeRequest(token, '/v1/store/orders/' + encodeURIComponent(order.order_id) + '/claim', { method: 'POST' })
-                  } catch (error) {
-                    if (error.status !== 404) throw error
-                    const refreshed = await read('/v1/store/orders/' + encodeURIComponent(order.order_id))
-                    setOrder(refreshed)
-                    setCheckoutUrl(null)
-                    if (await loadDelivery(order.order_id) !== 'file_pending') throw error
-                    return
+                  const result=await read('/v1/store/orders/'+encodeURIComponent(order.order_id)+'/fulfill',{method:'POST'})
+                  if(result?.order_id!==order.order_id || !['granted','file_pending','revoked'].includes(result.delivery_status)){
+                    throw new Error('Purchase delivery could not be verified.')
                   }
-                  setOrder({ ...order, status: 'verified' })
-                  await loadDelivery(order.order_id)
+                  setDelivery(result.delivery_status)
+                  setOrder({...order,status:result.delivery_status==='revoked'?'refunded':'verified'})
                   setCheckoutUrl(null)
                   setHistory(null)
                   await loadPurchases()

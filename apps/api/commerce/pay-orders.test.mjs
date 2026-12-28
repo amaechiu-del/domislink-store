@@ -32,6 +32,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0018_merchant_access_history.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0019_merchant_sales_attribution.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0020_private_merchant_assets.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0021_merchant_asset_revisions.sql', import.meta.url), 'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -967,7 +968,7 @@ test('private sandbox upload requires ownership and review, and only the exact m
     async head(key){return objects.has(key)?{etag:'new-etag',size:objects.get(key).byteLength}:null},
     async delete(key){objects.delete(key)}}
   const identities={owner:{tenantId:'tenant-a',buyerSubject:'owner-a'},other:{tenantId:'tenant-a',buyerSubject:'owner-b'},reviewer:{tenantId:'tenant-a',buyerSubject:'reviewer'},foreign:{tenantId:'tenant-b',buyerSubject:'reviewer'},buyer:request}
-  const handler=createPurchaseHandler({db,files,sandboxCheckout:true,merchantAssets:true,authenticate:async token=>identities[token]})
+  const handler=createPurchaseHandler({db,files,sandboxCheckout:true,merchantAssets:true,authenticate:async token=>identities[token],pay:{async paymentStatus(id){return {payment:{id,status:'succeeded',amount_minor:1200,currency:'NGN'}}}}})
   const uploadPath='merchants/merchant-a/assets/'+sid
   const reviewPath='merchant-asset-reviews/merchant-a/'+sid
   const call=(token,path,method='GET',body,extra={})=>handler(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+token,...extra},...(body===undefined?{}:{body})}))
@@ -982,7 +983,7 @@ test('private sandbox upload requires ownership and review, and only the exact m
   ])
   assert.deepEqual(attempts.map(response=>response.status).sort(),[200,404])
   const uploaded=attempts.find(response=>response.status===200)
-  assert.deepEqual(Object.keys(await uploaded.json()).sort(),['filename','reviewed_at','size_bytes','submission_id','uploaded_at'])
+  assert.deepEqual(Object.keys(await uploaded.json()).sort(),['decision','filename','reviewed_at','revision','size_bytes','submission_id','uploaded_at'])
   assert.equal((await call('owner',uploadPath,'PUT','replacement',headers)).status,404)
   assert.equal(objects.size,1)
   const sale={...request,sku:'guide',sandboxCheckout:true}
@@ -990,6 +991,8 @@ test('private sandbox upload requires ownership and review, and only the exact m
   sql.exec("UPDATE central_pay_orders SET central_intent_id='intent-guide'")
   await recordVerifiedPurchase(db,{async paymentStatus(){return {payment:{id:'intent-guide',status:'succeeded',amount_minor:1200,currency:'NGN'}}}},sale)
   await assert.rejects(grantPurchaseEntitlement(db,sale),/download_unavailable/)
+  assert.deepEqual(await (await call('buyer','orders/order-1/fulfill','POST')).json(),{order_id:'order-1',delivery_status:'file_pending'})
+  assert.equal((await call('other','orders/order-1/fulfill','POST')).status,404)
   for(const actor of ['owner','foreign','other','buyer']){
     assert.equal((await call(actor,reviewPath)).status,404)
     assert.equal((await call(actor,reviewPath,'PUT')).status,404)
@@ -1004,8 +1007,63 @@ test('private sandbox upload requires ownership and review, and only the exact m
   assert.equal((await call('reviewer',reviewPath,'PUT')).status,200)
   assert.equal((await call('reviewer',reviewPath,'PUT')).status,404)
   await assert.rejects(grantPurchaseEntitlement(db,{...sale,buyerSubject:'owner-a'}),/download_unavailable/)
-  await grantPurchaseEntitlement(db,sale)
+  assert.equal((await (await call('buyer','orders/order-1/fulfill','POST')).json()).delivery_status,'granted')
   assert.equal(await (await servePurchaseDownload(db,files,sale)).text(),'guide content')
+  const before={...sale,orderId:'before-revision'}
+  await createPayOrder(db,before)
+  assert.equal(sql.prepare("SELECT sandbox_asset_revision FROM central_pay_orders WHERE order_id='before-revision'").get().sandbox_asset_revision,1)
+  const revisionHeaders=n=>({...headers,'X-Store-Expected-Revision':String(n)})
+  const decisionHeaders={'Content-Type':'application/json'}
+  assert.equal((await call('owner',uploadPath,'PUT','bad revision',revisionHeaders(1))).status,200)
+  assert.equal((await call('reviewer',reviewPath+'/2','PUT',JSON.stringify({decision:'rejected'}),decisionHeaders)).status,200)
+  assert.equal((await call('owner',uploadPath,'PUT','stale',revisionHeaders(1))).status,404)
+  assert.equal((await call('owner',uploadPath,'PUT','new approved content',revisionHeaders(2))).status,200)
+  assert.equal((await call('reviewer',reviewPath+'/2','PUT',JSON.stringify({decision:'approved'}),decisionHeaders)).status,404)
+  assert.equal((await call('reviewer',reviewPath+'/3','PUT',JSON.stringify({decision:'approved'}),decisionHeaders)).status,200)
+  const after={...sale,orderId:'after-revision'}
+  await createPayOrder(db,after)
+  assert.equal(sql.prepare("SELECT sandbox_asset_revision FROM central_pay_orders WHERE order_id='after-revision'").get().sandbox_asset_revision,3)
+  for(const identity of [before,after]){
+    sql.prepare('UPDATE central_pay_orders SET central_intent_id=? WHERE order_id=?').run('intent-'+identity.orderId,identity.orderId)
+    await recordVerifiedPurchase(db,{async paymentStatus(id){return{payment:{id,status:'succeeded',amount_minor:1200,currency:'NGN'}}}},identity)
+    await grantPurchaseEntitlement(db,identity)
+  }
+  assert.equal(await (await servePurchaseDownload(db,files,before)).text(),'guide content')
+  assert.equal(await (await servePurchaseDownload(db,files,after)).text(),'new approved content')
+  assert.equal(await (await servePurchaseDownload(db,files,sale)).text(),'guide content')
+  const queue=await (await call('owner','merchants/merchant-a/fulfillment?country=NG')).json()
+  assert.equal(queue.items.length,3)
+  assert.ok(queue.items.every(item=>item.delivery_status==='granted'&&!('buyer_subject' in item)&&!('object_key' in item)))
+  assert.deepEqual((await (await call('other','merchants/merchant-a/fulfillment?country=NG')).json()).items,[])
   const disabled=createPurchaseHandler({db,files,sandboxCheckout:true,authenticate:async()=>identities.owner})
   assert.equal((await disabled(new Request('https://store.example/v1/store/'+uploadPath,{method:'PUT',headers:{Authorization:'Bearer fixture',...headers},body:'x'}))).status,404)
+})
+
+test('Registry status is reviewer-only and does not expose upstream details',async t=>{
+  const {db,sql}=fixture(t)
+  sql.exec("INSERT INTO store_catalog_reviewers VALUES('tenant-a','reviewer',1)")
+  let checks=0
+  const handler=createPurchaseHandler({db,authenticate:async token=>({tenantId:'tenant-a',buyerSubject:token}),registry:async()=>{checks++;return {registry:'record_matched'}}})
+  const call=token=>handler(new Request('https://store.example/v1/store/ecosystem',{headers:{Authorization:'Bearer '+token}}))
+  assert.equal((await call('buyer')).status,404)
+  assert.equal(checks,0)
+  const response=await call('reviewer')
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('cache-control'),'private, no-store')
+  assert.deepEqual(await response.json(),{registry:'record_matched'})
+  assert.equal(checks,1)
+})
+
+test('revision migration preserves original approved asset metadata and pending files',async t=>{
+  const sql=new DatabaseSync(':memory:')
+  t.after(()=>sql.close())
+  for(const file of ['0001_central_pay_orders.sql','0020_private_merchant_assets.sql'])
+    sql.exec(readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8'))
+  sql.exec(`INSERT INTO store_merchant_assets(tenant_id,merchant_id,submission_id,object_key,object_etag,filename,size_bytes,uploaded_by,reviewed_by,reviewed_at)
+    VALUES ('a','m','s','private/original','etag','old.pdf',2,'owner','reviewer',CURRENT_TIMESTAMP),
+    ('a','m','s2','private/pending','etag2','new.pdf',3,'owner',NULL,NULL)`)
+  sql.exec(readFileSync(new URL('../migrations/0021_merchant_asset_revisions.sql',import.meta.url),'utf8'))
+  const rows=sql.prepare('SELECT revision,decision,object_key FROM store_merchant_asset_revisions ORDER BY submission_id').all().map(row=>({...row}))
+  assert.deepEqual(rows,[{revision:1,decision:'approved',object_key:'private/original'},{revision:1,decision:'pending',object_key:'private/pending'}])
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM store_merchant_assets').get().n,2)
 })

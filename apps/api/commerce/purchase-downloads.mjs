@@ -11,9 +11,13 @@ export async function grantPurchaseEntitlement(db, { tenantId, orderId, buyerSub
     LEFT JOIN store_download_assets AS asset
       ON asset.tenant_id = order_row.tenant_id AND asset.product_id = order_row.product_id
       AND order_row.sandbox_merchant_id IS NULL
-    LEFT JOIN store_merchant_assets AS merchant_asset ON merchant_asset.tenant_id=order_row.tenant_id
+    LEFT JOIN store_merchant_asset_revisions AS merchant_asset ON merchant_asset.tenant_id=order_row.tenant_id
       AND merchant_asset.merchant_id=order_row.sandbox_merchant_id AND merchant_asset.submission_id=order_row.sandbox_submission_id
-      AND merchant_asset.reviewed_at IS NOT NULL
+      AND merchant_asset.decision='approved'
+      AND merchant_asset.revision=COALESCE(order_row.sandbox_asset_revision,
+        (SELECT MIN(revision) FROM store_merchant_asset_revisions AS first_asset
+          WHERE first_asset.tenant_id=order_row.tenant_id AND first_asset.merchant_id=order_row.sandbox_merchant_id
+            AND first_asset.submission_id=order_row.sandbox_submission_id AND first_asset.decision='approved'))
     WHERE order_row.tenant_id = ? AND order_row.order_id = ? AND order_row.buyer_subject = ?
       AND purchase.refunded_at IS NULL AND purchase.intent_id = order_row.central_intent_id AND purchase.sku = order_row.sku
       AND purchase.amount_minor = order_row.amount_minor AND purchase.currency = order_row.currency
@@ -113,9 +117,13 @@ export function getDeliveryStatus(db,{tenantId,buyerSubject,orderId}) {
       AND grant_row.buyer_subject=orders.buyer_subject
     LEFT JOIN store_download_assets AS asset
       ON asset.tenant_id=orders.tenant_id AND asset.product_id=orders.product_id AND orders.sandbox_merchant_id IS NULL
-    LEFT JOIN store_merchant_assets AS merchant_asset ON merchant_asset.tenant_id=orders.tenant_id
+    LEFT JOIN store_merchant_asset_revisions AS merchant_asset ON merchant_asset.tenant_id=orders.tenant_id
       AND merchant_asset.merchant_id=orders.sandbox_merchant_id AND merchant_asset.submission_id=orders.sandbox_submission_id
-      AND merchant_asset.reviewed_at IS NOT NULL
+      AND merchant_asset.decision='approved'
+      AND merchant_asset.revision=COALESCE(orders.sandbox_asset_revision,
+        (SELECT MIN(revision) FROM store_merchant_asset_revisions AS first_asset
+          WHERE first_asset.tenant_id=orders.tenant_id AND first_asset.merchant_id=orders.sandbox_merchant_id
+            AND first_asset.submission_id=orders.sandbox_submission_id AND first_asset.decision='approved'))
     WHERE orders.tenant_id=? AND orders.order_id=? AND orders.buyer_subject=?
   `).bind(tenantId,orderId,buyerSubject).first()
 }
