@@ -5,14 +5,19 @@ export async function grantPurchaseEntitlement(db, { tenantId, orderId, buyerSub
       tenant_id, order_id, buyer_subject, object_key, object_etag, filename
     )
     SELECT order_row.tenant_id, order_row.order_id, order_row.buyer_subject,
-      asset.object_key, asset.object_etag, asset.filename
+      COALESCE(merchant_asset.object_key,asset.object_key), COALESCE(merchant_asset.object_etag,asset.object_etag), COALESCE(merchant_asset.filename,asset.filename)
     FROM central_pay_orders AS order_row
     JOIN store_verified_purchases AS purchase USING (tenant_id, order_id)
-    JOIN store_download_assets AS asset
+    LEFT JOIN store_download_assets AS asset
       ON asset.tenant_id = order_row.tenant_id AND asset.product_id = order_row.product_id
+      AND order_row.sandbox_merchant_id IS NULL
+    LEFT JOIN store_merchant_assets AS merchant_asset ON merchant_asset.tenant_id=order_row.tenant_id
+      AND merchant_asset.merchant_id=order_row.sandbox_merchant_id AND merchant_asset.submission_id=order_row.sandbox_submission_id
+      AND merchant_asset.reviewed_at IS NOT NULL
     WHERE order_row.tenant_id = ? AND order_row.order_id = ? AND order_row.buyer_subject = ?
       AND purchase.refunded_at IS NULL AND purchase.intent_id = order_row.central_intent_id AND purchase.sku = order_row.sku
       AND purchase.amount_minor = order_row.amount_minor AND purchase.currency = order_row.currency
+      AND (asset.product_id IS NOT NULL OR merchant_asset.submission_id IS NOT NULL)
     ON CONFLICT (tenant_id, order_id) DO NOTHING
   `).bind(tenantId, orderId, buyerSubject).run()
 
@@ -96,7 +101,7 @@ export function getDeliveryStatus(db,{tenantId,buyerSubject,orderId}) {
       CASE WHEN purchase.refunded_at IS NOT NULL OR grant_row.revoked_at IS NOT NULL THEN 'revoked'
         WHEN purchase.intent_id IS NULL THEN 'payment_unverified'
         WHEN grant_row.order_id IS NOT NULL THEN 'granted'
-        WHEN asset.product_id IS NOT NULL THEN 'claim_required'
+        WHEN asset.product_id IS NOT NULL OR merchant_asset.submission_id IS NOT NULL THEN 'claim_required'
         ELSE 'file_pending' END AS delivery_status
     FROM central_pay_orders AS orders
     LEFT JOIN store_verified_purchases AS purchase
@@ -107,7 +112,10 @@ export function getDeliveryStatus(db,{tenantId,buyerSubject,orderId}) {
       ON grant_row.tenant_id=orders.tenant_id AND grant_row.order_id=orders.order_id
       AND grant_row.buyer_subject=orders.buyer_subject
     LEFT JOIN store_download_assets AS asset
-      ON asset.tenant_id=orders.tenant_id AND asset.product_id=orders.product_id
+      ON asset.tenant_id=orders.tenant_id AND asset.product_id=orders.product_id AND orders.sandbox_merchant_id IS NULL
+    LEFT JOIN store_merchant_assets AS merchant_asset ON merchant_asset.tenant_id=orders.tenant_id
+      AND merchant_asset.merchant_id=orders.sandbox_merchant_id AND merchant_asset.submission_id=orders.sandbox_submission_id
+      AND merchant_asset.reviewed_at IS NOT NULL
     WHERE orders.tenant_id=? AND orders.order_id=? AND orders.buyer_subject=?
   `).bind(tenantId,orderId,buyerSubject).first()
 }

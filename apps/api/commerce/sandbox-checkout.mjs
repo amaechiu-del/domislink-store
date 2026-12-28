@@ -34,6 +34,7 @@ export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSu
           WHERE catalog.tenant_id = orders.tenant_id AND catalog.sku = orders.sku
             AND catalog.country_code = orders.country_code AND catalog.product_id = orders.product_id
             AND catalog.sandbox_submission_id = orders.sandbox_submission_id AND catalog.enabled = 1
+            AND (orders.sandbox_merchant_id IS NULL OR catalog.sandbox_merchant_id=orders.sandbox_merchant_id)
         ))
       ON CONFLICT (tenant_id, order_id) DO NOTHING
     `).bind(verifiedEmail, tenantId, orderId, buyerSubject).run()
@@ -46,6 +47,7 @@ export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSu
           WHERE catalog.tenant_id=orders.tenant_id AND catalog.sku=orders.sku
             AND catalog.country_code=orders.country_code AND catalog.product_id=orders.product_id
             AND catalog.sandbox_submission_id=orders.sandbox_submission_id AND catalog.enabled=1
+            AND (orders.sandbox_merchant_id IS NULL OR catalog.sandbox_merchant_id=orders.sandbox_merchant_id)
         ))
     `).bind(tenantId, orderId, buyerSubject).first()
     if (!session) throw new Error('checkout_unavailable')

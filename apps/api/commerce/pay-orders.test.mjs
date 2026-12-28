@@ -30,6 +30,8 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0016_merchant_inventory_counts.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0017_merchant_onboarding.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0018_merchant_access_history.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0019_merchant_sales_attribution.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0020_private_merchant_assets.sql', import.meta.url), 'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -919,4 +921,91 @@ test('delivery status discloses no storage information and gets revoked on refun
   assert.equal(response.status,404)
   assert.equal((await (await call()).json()).delivery_status,'revoked')
   await assert.rejects(grantPurchaseEntitlement(db,request),/download_unavailable/)
+})
+
+test('merchant dashboard reports only owned new sandbox orders by currency and region', async t => {
+  const {db,sql}=fixture(t)
+  sql.exec(`INSERT INTO store_merchant_owners VALUES ('tenant-a','merchant-a','owner-a',1),('tenant-a','merchant-b','owner-b',1),('tenant-b','merchant-a','owner-b',1);
+    INSERT INTO store_catalog_drafts VALUES ('tenant-a','merchant-a','guide','NG','Guide',1200,'NGN');
+    INSERT INTO store_catalog(tenant_id,sku,product_id,country_code,amount_minor,currency,enabled,sandbox_submission_id,sandbox_merchant_id,title)
+      VALUES ('tenant-a','guide','pay-product-guide','NG',1200,'NGN',1,'sub-a','merchant-a','Guide'),
+      ('tenant-a','other-guide','pay-product-other','NG',500,'USD',1,'sub-b','merchant-b','Other guide')`)
+  for(const [orderId,sku,buyerSubject] of [['sale-a','guide','buyer-a'],['sale-refund','guide','buyer-b'],['other-sale','other-guide','buyer-a']]){
+    const identity={...request,orderId,sku,buyerSubject,sandboxCheckout:true}
+    const quote=await createPayOrder(db,identity)
+    sql.prepare('UPDATE central_pay_orders SET central_intent_id=? WHERE order_id=?').run('intent-'+orderId,orderId)
+    await recordVerifiedPurchase(db,{async paymentStatus(){return {payment:{id:'intent-'+orderId,status:'succeeded',amount_minor:quote.amount_minor,currency:quote.currency}}}},identity)
+  }
+  sql.exec("UPDATE store_verified_purchases SET refunded_at=CURRENT_TIMESTAMP WHERE order_id='sale-refund'")
+  const identities={owner:{tenantId:'tenant-a',buyerSubject:'owner-a'},other:{tenantId:'tenant-a',buyerSubject:'owner-b'},foreign:{tenantId:'tenant-b',buyerSubject:'owner-b'}}
+  const handler=createPurchaseHandler({db,authenticate:async token=>identities[token]})
+  const call=(token,country='NG')=>handler(new Request('https://store.example/v1/store/merchants/merchant-a/dashboard?country='+country,{headers:{Authorization:'Bearer '+token}}))
+  assert.equal((await call('other')).status,404)
+  const result=await (await call('owner')).json()
+  assert.equal(result.drafts,1)
+  assert.equal(result.sandbox_listings,1)
+  assert.deepEqual(result.sales,[{currency:'NGN',orders:2,verified:1,refunded:1,verified_minor:'1200',refunded_minor:'1200'}])
+  assert.deepEqual((await (await call('foreign')).json()).sales,[])
+  assert.deepEqual((await (await call('owner','US')).json()).sales,[])
+  sql.exec("UPDATE store_catalog SET sandbox_merchant_id='merchant-b' WHERE sku='guide'")
+  assert.deepEqual((await (await call('owner')).json()).sales,result.sales)
+  sql.exec("UPDATE store_merchant_owners SET active=0 WHERE buyer_subject='owner-a'")
+  assert.equal((await call('owner')).status,404)
+})
+
+test('private sandbox upload requires ownership and review, and only the exact merchant order gets that file', async t=>{
+  const {db,sql}=fixture(t)
+  const sid=crypto.randomUUID()
+  sql.exec("INSERT INTO store_merchant_owners VALUES ('tenant-a','merchant-a','owner-a',1),('tenant-a','merchant-b','owner-b',1); INSERT INTO store_catalog_reviewers VALUES ('tenant-a','reviewer',1),('tenant-a','owner-a',1),('tenant-b','reviewer',1)")
+  sql.prepare("INSERT INTO store_catalog_submissions(tenant_id,merchant_id,submission_id,sku,country_code,title,amount_minor,currency,decision) VALUES('tenant-a','merchant-a',?,'guide','NG','Guide',1200,'NGN','approved')").run(sid)
+  sql.prepare("INSERT INTO store_catalog(tenant_id,sku,product_id,country_code,amount_minor,currency,enabled,sandbox_submission_id,sandbox_merchant_id) VALUES('tenant-a','guide','pay-product-guide','NG',1200,'NGN',1,?,'merchant-a')").run(sid)
+  // A legacy product-wide asset cannot satisfy a new attributed merchant order.
+  sql.exec("INSERT INTO store_download_assets VALUES('tenant-a','pay-product-guide','legacy/object','legacy-etag','legacy.pdf')")
+  const objects=new Map()
+  const files={async put(key,bytes){assert.match(key,/^merchant-sandbox\//); objects.set(key,bytes);return {etag:'new-etag'}},
+    async get(key){return objects.has(key)?{etag:'new-etag',body:new Response(objects.get(key)).body}:null},
+    async head(key){return objects.has(key)?{etag:'new-etag',size:objects.get(key).byteLength}:null},
+    async delete(key){objects.delete(key)}}
+  const identities={owner:{tenantId:'tenant-a',buyerSubject:'owner-a'},other:{tenantId:'tenant-a',buyerSubject:'owner-b'},reviewer:{tenantId:'tenant-a',buyerSubject:'reviewer'},foreign:{tenantId:'tenant-b',buyerSubject:'reviewer'},buyer:request}
+  const handler=createPurchaseHandler({db,files,sandboxCheckout:true,merchantAssets:true,authenticate:async token=>identities[token]})
+  const uploadPath='merchants/merchant-a/assets/'+sid
+  const reviewPath='merchant-asset-reviews/merchant-a/'+sid
+  const call=(token,path,method='GET',body,extra={})=>handler(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+token,...extra},...(body===undefined?{}:{body})}))
+  const headers={'Content-Type':'application/octet-stream','X-Store-Filename':'guide.pdf'}
+  assert.equal((await call('other',uploadPath,'PUT','bad',headers)).status,404)
+  assert.equal((await call('owner',uploadPath,'PUT','bad',{...headers,'X-Store-Filename':'../bad'})).status,400)
+  assert.equal((await call('owner',uploadPath,'PUT',new Uint8Array(5242881),headers)).status,413)
+  assert.equal(objects.size,0)
+  const attempts=await Promise.all([
+    call('owner',uploadPath,'PUT','guide content',headers),
+    call('owner',uploadPath,'PUT','guide content',headers),
+  ])
+  assert.deepEqual(attempts.map(response=>response.status).sort(),[200,404])
+  const uploaded=attempts.find(response=>response.status===200)
+  assert.deepEqual(Object.keys(await uploaded.json()).sort(),['filename','reviewed_at','size_bytes','submission_id','uploaded_at'])
+  assert.equal((await call('owner',uploadPath,'PUT','replacement',headers)).status,404)
+  assert.equal(objects.size,1)
+  const sale={...request,sku:'guide',sandboxCheckout:true}
+  await createPayOrder(db,sale)
+  sql.exec("UPDATE central_pay_orders SET central_intent_id='intent-guide'")
+  await recordVerifiedPurchase(db,{async paymentStatus(){return {payment:{id:'intent-guide',status:'succeeded',amount_minor:1200,currency:'NGN'}}}},sale)
+  await assert.rejects(grantPurchaseEntitlement(db,sale),/download_unavailable/)
+  for(const actor of ['owner','foreign','other','buyer']){
+    assert.equal((await call(actor,reviewPath)).status,404)
+    assert.equal((await call(actor,reviewPath,'PUT')).status,404)
+  }
+  const inspected=await call('reviewer',reviewPath)
+  assert.equal(inspected.status,200)
+  assert.equal(await inspected.text(),'guide content')
+  const key=[...objects.keys()][0], original=objects.get(key)
+  objects.delete(key)
+  assert.equal((await call('reviewer',reviewPath,'PUT')).status,404)
+  objects.set(key,original)
+  assert.equal((await call('reviewer',reviewPath,'PUT')).status,200)
+  assert.equal((await call('reviewer',reviewPath,'PUT')).status,404)
+  await assert.rejects(grantPurchaseEntitlement(db,{...sale,buyerSubject:'owner-a'}),/download_unavailable/)
+  await grantPurchaseEntitlement(db,sale)
+  assert.equal(await (await servePurchaseDownload(db,files,sale)).text(),'guide content')
+  const disabled=createPurchaseHandler({db,files,sandboxCheckout:true,authenticate:async()=>identities.owner})
+  assert.equal((await disabled(new Request('https://store.example/v1/store/'+uploadPath,{method:'PUT',headers:{Authorization:'Bearer fixture',...headers},body:'x'}))).status,404)
 })

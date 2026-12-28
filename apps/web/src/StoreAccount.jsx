@@ -14,6 +14,7 @@ const orderStates = {
 export default function StoreAccount({ clientId }) {
   const [token, setToken] = useState(null)
   const [sandboxCheckout, setSandboxCheckout] = useState(false)
+  const [merchantAssets,setMerchantAssets]=useState(false)
   const [busy, setBusy] = useState(true)
   const [message, setMessage] = useState('')
   const [country, setCountry] = useState('NG')
@@ -36,6 +37,7 @@ export default function StoreAccount({ clientId }) {
       if (active && session) {
         setToken(session.token)
         setSandboxCheckout(session.sandboxCheckout)
+        setMerchantAssets(session.merchantAssets === true)
       }
     }).catch(error => {
       if (active) setMessage(error.status === 401 ? 'This DomisLink account has no active Store membership.' : 'Sign-in or Store service verification did not complete. Please try again.')
@@ -157,6 +159,7 @@ export default function StoreAccount({ clientId }) {
   function signOut() {
     setToken(null)
     setSandboxCheckout(false)
+    setMerchantAssets(false)
     setReceipt(null)
     setDelivery(null)
     setCatalog(null)
@@ -268,7 +271,7 @@ export default function StoreAccount({ clientId }) {
               </>
             )}
           </section>
-          <StoreMerchant busy={busy} run={run} read={read} sandboxCheckout={sandboxCheckout} />
+          <StoreMerchant busy={busy} run={run} read={read} request={(path,options)=>storeRequest(token,path,options)} sandboxCheckout={sandboxCheckout} merchantAssets={merchantAssets} />
           <section>
             <h2>My downloads</h2>
             <button disabled={busy} onClick={() => run(() => loadPurchases())}>Load downloads</button>
