@@ -1,7 +1,7 @@
 import {validResellerSlug} from './reseller-storefronts.mjs'
 // Call from an authenticated backend with a tenant from verified membership.
 // Pay checkout accepts a single configured product per intent.
-export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, buyerSubject, sandboxCheckout = false, resellerSlug = null }) {
+export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, buyerSubject, sandboxCheckout = false, resellerSlug = null, resellerFinance=false }) {
   if (![tenantId, orderId, sku].every(value => typeof value === 'string' &&
       value.trim() === value && value.length > 0 && value.length <= 128) ||
       typeof buyerSubject !== 'string' || !buyerSubject || buyerSubject.length > 255 ||
@@ -14,19 +14,20 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
   // Snapshot the configured price and persist the key before any call to Pay.
   await db.prepare(`
     INSERT INTO central_pay_orders (
-      tenant_id, order_id, sku, product_id, country_code, idempotency_key, amount_minor, currency, buyer_subject, sandbox_submission_id, sandbox_merchant_id, sandbox_asset_revision, reseller_subject, reseller_slug
+      tenant_id, order_id, sku, product_id, country_code, idempotency_key, amount_minor, currency, buyer_subject, sandbox_submission_id, sandbox_merchant_id, sandbox_asset_revision, reseller_subject, reseller_slug,reseller_policy_version
     )
     SELECT tenant_id, ?, sku, product_id, country_code, ?, amount_minor, currency, ?, sandbox_submission_id, sandbox_merchant_id,
       (SELECT MAX(revision) FROM store_merchant_asset_revisions AS asset WHERE asset.tenant_id=store_catalog.tenant_id
         AND asset.merchant_id=store_catalog.sandbox_merchant_id AND asset.submission_id=store_catalog.sandbox_submission_id
-        AND asset.decision='approved'), agent.agent_subject, agent.slug
+        AND asset.decision='approved'), agent.agent_subject, agent.slug, CASE WHEN ?=1 AND agent.agent_subject IS NOT NULL AND sandbox_merchant_id IS NOT NULL THEN (SELECT MAX(version) FROM store_reseller_fee_policies WHERE tenant_id=store_catalog.tenant_id) END
     FROM store_catalog
     LEFT JOIN (SELECT a.tenant_id AS agent_tenant,a.agent_subject,a.slug FROM store_reseller_storefronts a
       JOIN store_buyer_memberships m ON m.tenant_id=a.tenant_id AND m.buyer_subject=a.agent_subject AND m.active=1
       WHERE a.state='approved' AND a.slug=? AND a.agent_subject<>?) AS agent ON agent.agent_tenant=store_catalog.tenant_id
     WHERE tenant_id = ? AND sku = ? AND country_code = ? AND enabled = 1 AND (sandbox_submission_id IS NULL OR ? = 1) AND (? IS NULL OR agent.agent_subject IS NOT NULL)
+      AND (?=0 OR agent.agent_subject IS NULL OR (sandbox_merchant_id IS NOT NULL AND EXISTS (SELECT 1 FROM store_reseller_fee_policies p WHERE p.tenant_id=store_catalog.tenant_id)))
     ON CONFLICT (tenant_id, order_id) DO NOTHING
-  `).bind(orderId, crypto.randomUUID(), buyerSubject, resellerSlug,buyerSubject, tenantId, sku, countryCode, Number(sandboxCheckout),resellerSlug).run()
+  `).bind(orderId, crypto.randomUUID(), buyerSubject, Number(sandboxCheckout&&resellerFinance),resellerSlug,buyerSubject, tenantId, sku, countryCode, Number(sandboxCheckout),resellerSlug,Number(sandboxCheckout&&resellerFinance)).run()
 
   const order = await db.prepare(`
     SELECT order_id, sku, country_code, amount_minor, currency, buyer_subject, cancelled_at,reseller_slug

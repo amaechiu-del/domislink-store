@@ -36,7 +36,7 @@ export function decideReseller(db, identity, slug, input) {
 }
 
 // Aggregate sandbox evidence only. Do not report revenue, commission, or buyer data.
-export async function resellerSales(db,identity){
+export async function resellerSales(db,identity,finance=false){
  const own=await getReseller(db,identity)
  if(own?.state!=='approved')return null
  const {results}=await db.prepare(`SELECT orders.country_code,orders.currency,COUNT(*) AS verified_sales
@@ -49,5 +49,6 @@ export async function resellerSales(db,identity){
  AND purchase.sku=orders.sku AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
  GROUP BY orders.country_code,orders.currency ORDER BY orders.country_code,orders.currency`)
  .bind(identity.tenantId,identity.buyerSubject).all()
- return {slug:own.slug,evidence:'sandbox_only',commission_configured:false,items:results}
+ const policy=finance?await db.prepare('SELECT version FROM store_reseller_fee_policies WHERE tenant_id=? ORDER BY version DESC LIMIT 1').bind(identity.tenantId).first():null
+ return {slug:own.slug,evidence:'sandbox_only',commission_configured:!!policy,items:results}
 }

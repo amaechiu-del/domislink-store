@@ -20,6 +20,7 @@ const orderStates = {
 }
 
 export default function StoreAccount({ clientId }) {
+  const [finance,setFinance]=useState(false),[policyOwner,setPolicyOwner]=useState(false)
   const [resellers,setResellers]=useState(false)
   const [referral,setReferral]=useState(()=>carryStoreReferral(new URL(window.location.href).searchParams,sessionStorage))
   const [token, setToken] = useState(null)
@@ -66,7 +67,7 @@ export default function StoreAccount({ clientId }) {
           }
         }).catch(()=>{})
         setMerchantAssets(session.merchantAssets === true)
-        setPublicCatalog(session.publicCatalog===true);setResellers(session.resellers===true)
+        setPublicCatalog(session.publicCatalog===true);setResellers(session.resellers===true);setFinance(session.resellerFinance===true);setPolicyOwner(session.policyOwner===true)
       }
     }).catch(error => {
       if (active) setMessage(error.status === 401 ? 'This DomisLink account has no active Store membership.' : 'Sign-in or Store service verification did not complete. Please try again.')
@@ -95,7 +96,7 @@ export default function StoreAccount({ clientId }) {
     setToken(session.token)
     setSandboxCheckout(session.sandboxCheckout)
     setMerchantAssets(session.merchantAssets===true)
-    setPublicCatalog(session.publicCatalog===true);setResellers(session.resellers===true)
+    setPublicCatalog(session.publicCatalog===true);setResellers(session.resellers===true);setFinance(session.resellerFinance===true);setPolicyOwner(session.policyOwner===true)
     setMessage('Store buyer account connected. No new password needed.')
   }
 
@@ -235,7 +236,7 @@ export default function StoreAccount({ clientId }) {
     setDisplayLocale('en')
     setSandboxCheckout(false)
     setMerchantAssets(false)
-    setPublicCatalog(false);setResellers(false);setReferral(null);sessionStorage.removeItem(storeReferralKey)
+    setPublicCatalog(false);setResellers(false);setFinance(false);setPolicyOwner(false);setReferral(null);sessionStorage.removeItem(storeReferralKey)
     setReceipt(null)
     setDelivery(null)
     setCatalog(null)
@@ -259,7 +260,7 @@ export default function StoreAccount({ clientId }) {
       </header>
       <h1>Store account</h1>
       <p role="status">{busy ? 'Working…' : message}</p>
-      {token && resellers && <StoreReseller busy={busy} run={run} read={read} sandboxCheckout={sandboxCheckout}/>}
+      {token && resellers && <StoreReseller busy={busy} run={run} read={read} sandboxCheckout={sandboxCheckout} finance={finance} policyOwner={policyOwner}/>}
       {token && resellers && referral && <p>Referral storefront: {referral} <button type="button" disabled={busy} onClick={()=>{sessionStorage.removeItem(storeReferralKey);setReferral(null);quoteAttempt.current=null}}>Remove referral</button></p>}
       {enrollmentToken && <section><h2>Join Webstore</h2><p>Connect your verified DomisLink account as a buyer. This does not create a merchant account or authorize payments.</p><button type="button" disabled={busy} onClick={()=>run(joinStore)}>Join Store</button><button type="button" disabled={busy} onClick={signOut}>Cancel</button></section>}
       {!token && !enrollmentToken && <button type="button" disabled={busy} onClick={() => run(() => beginStoreSignIn(clientId))}>Sign in with DomisLink</button>}

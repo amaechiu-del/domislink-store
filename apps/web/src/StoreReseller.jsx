@@ -1,12 +1,22 @@
 import {useState} from 'react'
 import {validStoreReferral} from './store-session'
-export default function StoreReseller({busy,run,read,sandboxCheckout}){
+export default function StoreReseller({busy,run,read,sandboxCheckout,finance,policyOwner}){
+ const [policy,setPolicy]=useState(null),[policyLoaded,setPolicyLoaded]=useState(false),[agentRate,setAgentRate]=useState(''),[platformRate,setPlatformRate]=useState(''),[ledger,setLedger]=useState(null)
  const [agent,setAgent]=useState(null),[slug,setSlug]=useState(''),[sales,setSales]=useState(null)
  async function load(){try{setAgent(await read('/v1/store/reseller-enrollment'))}catch(e){if(e.status!==404)throw e;setAgent(null)}}
  async function enroll(){if(!validStoreReferral(slug))throw new Error('Enter a valid storefront name.')
   setAgent(await read('/v1/store/reseller-enrollment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug})}))}
  return <section><h2>Sales agent storefront</h2>
- <p>Apply for independent approval. No commission rates, revenue, or payout services are enabled.</p>
+ <p>Apply for independent approval. Financial allocations are sandbox-only; no payout services are enabled.</p>
+ {finance&&policyOwner&&<section><h3>Sandbox fee policy</h3><button disabled={busy} onClick={()=>run(async()=>{setPolicy((await read('/v1/store/reseller-policy')).policy);setPolicyLoaded(true)})}>Load current policy</button>
+ {policyLoaded&&<form onSubmit={e=>{e.preventDefault();run(async()=>{if(!agentRate.trim()||!platformRate.trim())throw new Error('Enter both rates explicitly.');setPolicy((await read('/v1/store/reseller-policy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_version:policy?.version??0,agent_bps:Number(agentRate),platform_bps:Number(platformRate)})})).policy)})}}>
+ <p>Current version: {policy?.version??'Not configured'} {policy&&`Agent ${policy.agent_bps} bps, platform ${policy.platform_bps} bps`}. 100 basis points = 1%.</p>
+ <label>Agent basis points <input type="number" min="0" max="10000" step="1" required value={agentRate} onChange={e=>setAgentRate(e.target.value)}/></label>
+ <label>Platform basis points <input type="number" min="0" max="10000" step="1" required value={platformRate} onChange={e=>setPlatformRate(e.target.value)}/></label>
+ <button disabled={busy}>Save new sandbox policy version</button></form>}</section>}
+ {finance&&(policyOwner||agent?.state==='approved')&&<section><button disabled={busy} onClick={()=>run(async()=>setLedger(await read('/v1/store/reseller-ledger')))}>Read sandbox allocation ledger</button>
+ {ledger?.evidence==='sandbox_only'&&<><ul>{ledger.items.map(row=><li key={row.order_id}>{row.currency} · agent {row.agent_minor} minor units · {row.state}{policyOwner&&` · merchant ${row.merchant_minor} · platform ${row.platform_minor}`}</li>)}</ul>
+ {ledger.next_cursor&&<button disabled={busy} onClick={()=>run(async()=>setLedger(await read('/v1/store/reseller-ledger?'+new URLSearchParams({after:ledger.next_cursor}))))}>Next ledger page</button>}</>}</section>}
  <button disabled={busy} onClick={()=>run(load)}>Check my agent status</button>
  {!agent&&<form onSubmit={e=>{e.preventDefault();run(enroll)}}><label>Storefront name <input value={slug} maxLength={40} onChange={e=>setSlug(e.target.value)}/></label><button disabled={busy}>Apply</button></form>}
  {agent&&<p>Status: {agent.state}</p>}

@@ -38,7 +38,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0024_catalog_discovery_metadata.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0025_order_quote_cancellation.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0026_public_catalog_visibility.sql', import.meta.url), 'utf8'))
-  for(const name of ['0027_reseller_storefronts.sql','0028_reseller_quote_attribution.sql']) sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'))
+  for(const name of ['0027_reseller_storefronts.sql','0028_reseller_quote_attribution.sql','0029_reseller_financial_policy.sql']) sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -1412,4 +1412,54 @@ test('agent sales evidence counts only matching verified unrefunded sandbox orde
  assert.equal(await resellerSales(db,{tenantId:'tenant-b',buyerSubject:'agent-a'}),null)
  sql.exec("UPDATE store_verified_purchases SET refunded_at=CURRENT_TIMESTAMP")
  assert.deepEqual((await resellerSales(db,identity)).items,[])
+})
+
+test('sandbox policy version is owner-configured, immutable, exact at max safe gross and reconciled after refund',async t=>{
+ const {db,sql}=fixture(t)
+ const {configureResellerPolicy,resellerLedger}=await import('./reseller-finance.mjs')
+ const owner={tenantId:'tenant-a',buyerSubject:'owner-a'}, agent={tenantId:'tenant-a',buyerSubject:'agent-a'}
+ sql.exec(`INSERT INTO store_buyer_memberships VALUES('tenant-a','agent-a',1);
+ INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state) VALUES('tenant-a','agent-a','agent-a','approved');
+ UPDATE store_catalog SET sandbox_merchant_id='merchant-a',amount_minor=9007199254740991 WHERE tenant_id='tenant-a' AND sku='demo';`)
+ assert.throws(()=>configureResellerPolicy(db,owner,{expected_version:0,agent_bps:9000,platform_bps:2000}))
+ await assert.rejects(createPayOrder(db,{...request,resellerSlug:'agent-a',sandboxCheckout:true,resellerFinance:true}),/product_unavailable/)
+ assert.equal((await configureResellerPolicy(db,owner,{expected_version:0,agent_bps:1234,platform_bps:567})).version,1)
+ assert.equal(await configureResellerPolicy(db,owner,{expected_version:0,agent_bps:0,platform_bps:0}),null)
+ await createPayOrder(db,{...request,resellerSlug:'agent-a',sandboxCheckout:true,resellerFinance:true})
+ await configureResellerPolicy(db,owner,{expected_version:1,agent_bps:0,platform_bps:0})
+ assert.throws(()=>sql.exec('UPDATE central_pay_orders SET reseller_policy_version=2'),/immutable/)
+ assert.throws(()=>sql.exec('UPDATE store_reseller_fee_policies SET agent_bps=1'),/immutable/)
+ sql.exec(`UPDATE central_pay_orders SET central_intent_id='intent-test';
+ INSERT INTO store_sandbox_checkout_sessions(tenant_id,order_id,buyer_email) VALUES('tenant-a','order-1','private@example.invalid');`)
+ const pay={paymentStatus:async()=>({payment:{id:'intent-test',status:'succeeded',amount_minor:9007199254740991,currency:'NGN'}})}
+ await recordVerifiedPurchase(db,pay,{tenantId:'tenant-a',orderId:'order-1'})
+ await recordVerifiedPurchase(db,pay,{tenantId:'tenant-a',orderId:'order-1'})
+ const row=sql.prepare('SELECT * FROM store_reseller_allocations').get()
+ assert.equal(row.policy_version,1)
+ assert.equal(row.agent_minor,Number(9007199254740991n*1234n/10000n))
+ assert.equal(row.platform_minor,Number(9007199254740991n*567n/10000n))
+ assert.equal(row.merchant_minor+row.agent_minor+row.platform_minor,row.gross_minor)
+ const view=await resellerLedger(db,agent,false,'')
+ assert.equal(view.items.length,1);assert.equal(view.items[0].state,'allocated')
+ assert.equal(Object.hasOwn(view.items[0],'gross_minor'),false)
+ assert.equal(Object.hasOwn(view.items[0],'buyer_subject'),false)
+ assert.equal((await resellerLedger(db,{tenantId:'tenant-b',buyerSubject:'agent-a'},false,'')).items.length,0)
+ assert.equal((await resellerLedger(db,owner,true,'')).items[0].gross_minor,row.gross_minor)
+ sql.exec("UPDATE store_verified_purchases SET refunded_at=CURRENT_TIMESTAMP")
+ assert.equal((await resellerLedger(db,agent,false,'')).items[0].state,'reversed')
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM store_reseller_allocations').get().n,1)
+})
+
+
+test('financial policy HTTP is opt-in sandbox only and restricted to configured owner',async t=>{
+ const {db}=fixture(t)
+ const auth=async token=>({tenantId:'tenant-a',buyerSubject:token})
+ const attrs={db,authenticate:auth,resellers:true,resellerFinance:true,resellerPolicyOwner:'owner-a'}
+ const requestPolicy=token=>new Request('https://store.example/v1/store/reseller-policy',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({expected_version:0,agent_bps:0,platform_bps:0})})
+ assert.equal((await createPurchaseHandler({...attrs,sandboxCheckout:false})(requestPolicy('owner-a'))).status,404)
+ assert.equal((await createPurchaseHandler({...attrs,sandboxCheckout:true,resellerFinance:false})(requestPolicy('owner-a'))).status,404)
+ const live=createPurchaseHandler({...attrs,sandboxCheckout:true})
+ assert.equal((await live(requestPolicy('other'))).status,404)
+ assert.equal((await live(requestPolicy('owner-a'))).status,200)
+ assert.equal((await live(requestPolicy('owner-a'))).status,409)
 })

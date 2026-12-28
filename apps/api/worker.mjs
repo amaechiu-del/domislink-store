@@ -79,7 +79,7 @@ export function createStoreWorker(fetcher = fetch) {
       })
       const { pay, sandboxCheckout } = createPayClient(env, fetcher)
       return createPurchaseHandler({
-        db, pay, files: env.STORE_DOWNLOADS, authenticate, sandboxCheckout, publicCatalog:env.STORE_PUBLIC_CATALOG_ENABLED==='true', resellers:env.STORE_RESELLERS_ENABLED==='true', registry: createRegistryReader(env,fetcher), communications:createCommunicationsPreflight(env),
+        db, pay, files: env.STORE_DOWNLOADS, authenticate, sandboxCheckout, publicCatalog:env.STORE_PUBLIC_CATALOG_ENABLED==='true', resellers:env.STORE_RESELLERS_ENABLED==='true', resellerFinance:env.STORE_RESELLERS_ENABLED==='true'&&env.STORE_RESELLER_FINANCE_ENABLED==='true', resellerPolicyOwner:env.STORE_RESELLER_POLICY_OWNER_SUBJECT, registry: createRegistryReader(env,fetcher), communications:createCommunicationsPreflight(env),
         merchantAssets: env.STORE_MERCHANT_ASSETS_ENABLED==='true' && typeof env.STORE_DOWNLOADS?.get==='function' && typeof env.STORE_DOWNLOADS?.head==='function' && typeof env.STORE_DOWNLOADS?.put==='function' && typeof env.STORE_DOWNLOADS?.delete==='function',
       })(request)
     },

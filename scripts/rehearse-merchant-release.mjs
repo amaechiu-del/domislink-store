@@ -35,7 +35,8 @@ export const expectedMigrations = [
   "0025_order_quote_cancellation.sql",
   "0026_public_catalog_visibility.sql",
   "0027_reseller_storefronts.sql",
-  "0028_reseller_quote_attribution.sql"
+  "0028_reseller_quote_attribution.sql",
+  "0029_reseller_financial_policy.sql"
 ]
 export const expectedTables = [
   "central_pay_orders",
@@ -57,6 +58,8 @@ export const expectedTables = [
   "store_public_catalog_events",
   "store_purchase_entitlements",
   "store_refund_sweep_state",
+  "store_reseller_allocations",
+  "store_reseller_fee_policies",
   "store_reseller_storefronts",
   "store_sandbox_catalog_audit",
   "store_sandbox_checkout_sessions",
