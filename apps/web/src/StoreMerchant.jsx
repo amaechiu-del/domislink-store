@@ -142,6 +142,7 @@ function SandboxCatalogReview({ busy, run, read }) {
         <li key={item.submission_id}>
           <span>{item.title} · {item.merchant_id} · {item.visibility}</span>
           <span>{{
+            merchant_suspended: 'Merchant access is suspended or unavailable.',
             match_required: 'Match a verified Pay sandbox product first.',
             pay_product_unavailable: 'Pay product unavailable.',
             price_mismatch: 'Pay price or currency does not match.',
@@ -265,6 +266,41 @@ function MerchantOnboarding({ busy, run, read, access, reloadAccess }) {
   </div>
 }
 
+function MerchantManagement({ busy, run, read }) {
+  const [page, setPage] = useState(null)
+  const [notice, setNotice] = useState('')
+  const path = '/v1/store/merchant-management'
+  async function load(after = '') {
+    const result = await read(path + '?' + new URLSearchParams({ after }))
+    setPage(previous => after ? { ...result, items: [...previous.items, ...result.items] } : result)
+  }
+  async function change(item) {
+    try {
+      await read(path + '/' + encodeURIComponent(item.merchant_id), send('PUT', {
+        active: item.active === 1 ? 0 : 1, expected_revision: item.revision,
+      }))
+      setNotice(item.active === 1 ? 'Merchant suspended. Sandbox listings paused.' : 'Merchant reactivated. Listings remain paused until reviewed.')
+      await load()
+    } catch (error) {
+      if (error.status === 404) await load()
+      throw error
+    }
+  }
+  return <div>
+    <h3>Merchant access management</h3>
+    <button disabled={busy} onClick={() => run(() => load())}>Load approved merchants</button>
+    {notice && <p role="status">{notice}</p>}
+    {page?.items.length > 0 && <ul>{page.items.map(item => <li key={item.merchant_id}>
+      <span>{item.display_name} · {item.country_code} · {item.active === 1 ? 'Active' : 'Suspended'}</span>
+      <button disabled={busy} onClick={() => {
+        if (window.confirm(item.active === 1 ? 'Suspend this merchant and pause its sandbox listings?' : 'Reactivate merchant access without republishing listings?')) run(() => change(item))
+      }}>{item.active === 1 ? 'Suspend merchant' : 'Reactivate merchant'}</button>
+    </li>)}</ul>}
+    {page && !page.items.length && <p>No manageable merchants.</p>}
+    {page?.next_cursor && <button disabled={busy} onClick={() => run(() => load(page.next_cursor))}>More merchants</button>}
+  </div>
+}
+
 export default function StoreMerchant({ busy, run, read, sandboxCheckout }) {
   const [access, setAccess] = useState(null)
   const [merchant, setMerchant] = useState('')
@@ -287,6 +323,7 @@ export default function StoreMerchant({ busy, run, read, sandboxCheckout }) {
       )}
       {access?.next_cursor && <button disabled={busy} onClick={() => run(() => load(access.next_cursor))}>More merchants</button>}
       {merchant && <CatalogMerchant key={merchant} merchant={merchant} busy={busy} run={run} read={read} />}
+      {access?.reviewer && <MerchantManagement busy={busy} run={run} read={read} />}
       {access?.reviewer && <CatalogReviewer busy={busy} run={run} read={read} />}
       {access?.reviewer && sandboxCheckout && import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' &&
         <SandboxCatalogReview busy={busy} run={run} read={read} />}

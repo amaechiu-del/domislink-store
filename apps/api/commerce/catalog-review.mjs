@@ -86,6 +86,9 @@ export function publishSandboxCatalogItem(db, { tenantId, buyerSubject }, submis
       AND observation.observed_at = matched.observed_at AND observation.enabled = 1
       AND observation.amount_minor = submission.amount_minor AND observation.currency = submission.currency
       AND julianday(observation.observed_at) BETWEEN julianday('now', '-24 hours') AND julianday('now')
+      AND EXISTS (SELECT 1 FROM store_merchant_owners AS merchant_owner
+  WHERE merchant_owner.tenant_id=submission.tenant_id AND merchant_owner.merchant_id=submission.merchant_id
+    AND merchant_owner.active=1)
       AND ${reviewerAccess}
     ON CONFLICT (tenant_id, sku, country_code) DO UPDATE SET title = excluded.title, enabled = 1,
       sandbox_visibility_actor = CASE WHEN store_catalog.enabled = 0
@@ -134,7 +137,10 @@ export async function listApprovedSandboxSubmissions(db, { tenantId, buyerSubjec
     SELECT submission.merchant_id, submission.submission_id, submission.sku, submission.title,
       submission.country_code, submission.amount_minor, submission.currency,
       matched.product_id AS matched_product_id,
-      CASE WHEN matched.product_id IS NULL THEN 'match_required'
+      CASE WHEN NOT EXISTS (SELECT 1 FROM store_merchant_owners AS merchant_owner
+  WHERE merchant_owner.tenant_id=submission.tenant_id AND merchant_owner.merchant_id=submission.merchant_id
+    AND merchant_owner.active=1) THEN 'merchant_suspended'
+        WHEN matched.product_id IS NULL THEN 'match_required'
         WHEN observation.product_id IS NULL OR observation.enabled <> 1 THEN 'pay_product_unavailable'
         WHEN observation.amount_minor <> submission.amount_minor OR observation.currency <> submission.currency THEN 'price_mismatch'
         WHEN observation.observed_at <> matched.observed_at OR

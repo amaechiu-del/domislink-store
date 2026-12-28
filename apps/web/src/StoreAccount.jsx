@@ -18,10 +18,12 @@ export default function StoreAccount({ clientId }) {
   const [message, setMessage] = useState('')
   const [country, setCountry] = useState('NG')
   const [catalog, setCatalog] = useState(null)
+  const [search, setSearch] = useState('')
   const [purchases, setPurchases] = useState(null)
   const [history, setHistory] = useState(null)
   const [order, setOrder] = useState(null)
   const [receipt, setReceipt] = useState(null)
+  const [delivery, setDelivery] = useState(null)
   const [orderId, setOrderId] = useState(() => sessionStorage.getItem('domislink-store-order') ?? '')
   const [checkoutUrl, setCheckoutUrl] = useState(null)
   const exchange = useRef(null)
@@ -62,13 +64,14 @@ export default function StoreAccount({ clientId }) {
 
   async function loadCatalog(after = '') {
     const code = normalizeCountry(country)
-    const data = await read('/v1/store/catalog?' + new URLSearchParams({ country: code, after }))
+    const data = await read('/v1/store/catalog?' + new URLSearchParams({ country: code, after, q: search.trim() }))
     setCatalog(validateCatalogPage(data, code, after ? catalog : null))
   }
 
   async function quote(sku) {
     const selectedCountry = catalogQuoteCountry(catalog, country, sku)
     setReceipt(null)
+    setDelivery(null)
     setCheckoutUrl(null)
     if (quoteAttempt.current?.sku !== sku || quoteAttempt.current.country !== selectedCountry) {
       quoteAttempt.current = { sku, country: selectedCountry, id: crypto.randomUUID() }
@@ -93,12 +96,22 @@ export default function StoreAccount({ clientId }) {
 
   async function lookupOrder(id = orderId.trim()) {
     setReceipt(null)
+    setDelivery(null)
     setCheckoutUrl(null)
     setOrder(null)
     setOrderId(id)
     const match = await read('/v1/store/orders/' + encodeURIComponent(id))
     setOrder(match)
     sessionStorage.setItem('domislink-store-order', match.order_id)
+  }
+
+  async function loadDelivery(id = order.order_id) {
+    const data = await read('/v1/store/orders/' + encodeURIComponent(id) + '/delivery')
+    if (data?.order_id !== id || !['revoked','payment_unverified','granted','claim_required','file_pending'].includes(data.delivery_status)) {
+      throw new Error('Delivery status could not be verified.')
+    }
+    setDelivery(data.delivery_status)
+    return data.delivery_status
   }
 
   async function loadReceipt() {
@@ -145,6 +158,7 @@ export default function StoreAccount({ clientId }) {
     setToken(null)
     setSandboxCheckout(false)
     setReceipt(null)
+    setDelivery(null)
     setCatalog(null)
     setPurchases(null)
     setHistory(null)
@@ -172,7 +186,8 @@ export default function StoreAccount({ clientId }) {
             <h2>Catalog</h2>
             <form onSubmit={event => { event.preventDefault(); run(() => loadCatalog()) }}>
               <label>Country code <input value={country} onChange={event => { setCountry(event.target.value); setCatalog(null) }} disabled={busy} maxLength={2} pattern="[A-Za-z]{2}" required /></label>
-              <button disabled={busy}>Load catalog</button>
+              <label>Search products <input value={search} onChange={event => { setSearch(event.target.value); setCatalog(null) }} disabled={busy} maxLength={100} placeholder="Name or product code" /></label>
+              <button disabled={busy}>Search catalog</button>
             </form>
             {catalog && (catalog.items.length ? (
               <ul>{catalog.items.map(item => (
@@ -180,7 +195,7 @@ export default function StoreAccount({ clientId }) {
                   <button disabled={busy} onClick={() => run(() => quote(item.sku))}>Get quote</button>
                 </li>
               ))}</ul>
-            ) : <p>No products are available for this country.</p>)}
+            ) : <p>No matching products are available for this country.</p>)}
             {catalog?.next_cursor && <button disabled={busy || country.toUpperCase() !== catalog.country_code} onClick={() => run(() => loadCatalog(catalog.next_cursor))}>More catalog items</button>}
           </section>
           <section>
@@ -225,9 +240,27 @@ export default function StoreAccount({ clientId }) {
                     </div>}
                   </div>
                 )}
+                <button disabled={busy} onClick={() => run(() => loadDelivery())}>Check digital delivery</button>
+                {delivery && <p role="status">{{
+                  revoked: 'Download access revoked.',
+                  payment_unverified: 'Payment has not been verified.',
+                  granted: 'Download access granted. Open My downloads; delivery is checked again when you download.',
+                  claim_required: 'Payment recorded. Claim the purchase to get download access.',
+                  file_pending: 'Payment recorded. The merchant file is not available yet.',
+                }[delivery]}</p>}
                 {order.status !== 'refunded' && <button disabled={busy} onClick={() => run(async () => {
-                  await storeRequest(token, '/v1/store/orders/' + encodeURIComponent(order.order_id) + '/claim', { method: 'POST' })
+                  try {
+                    await storeRequest(token, '/v1/store/orders/' + encodeURIComponent(order.order_id) + '/claim', { method: 'POST' })
+                  } catch (error) {
+                    if (error.status !== 404) throw error
+                    const refreshed = await read('/v1/store/orders/' + encodeURIComponent(order.order_id))
+                    setOrder(refreshed)
+                    setCheckoutUrl(null)
+                    if (await loadDelivery(order.order_id) !== 'file_pending') throw error
+                    return
+                  }
                   setOrder({ ...order, status: 'verified' })
+                  await loadDelivery(order.order_id)
                   setCheckoutUrl(null)
                   setHistory(null)
                   await loadPurchases()

@@ -19,6 +19,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0005_purchase_library_index.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0006_sandbox_checkout_sessions.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0007_refund_reconciliation.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0008_buyer_order_history.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0009_merchant_catalog_drafts.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0010_catalog_submissions.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0011_catalog_review_decisions.sql', import.meta.url), 'utf8'))
@@ -28,6 +29,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0015_sandbox_catalog_audit.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0016_merchant_inventory_counts.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0017_merchant_onboarding.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0018_merchant_access_history.sql', import.meta.url), 'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -616,6 +618,8 @@ test('sandbox catalog publication requires a fresh match and preserves existing 
     ...sandboxQuote, orderId: 'new-quote', sandboxCheckout: true,
   }), /product_unavailable/)
   const checkoutContext = { ...sandboxQuote, verifiedEmail: 'buyer@example.test' }
+  // An interrupted attempt may already have persisted a checkout session but no intent.
+  sql.exec("INSERT INTO store_sandbox_checkout_sessions(tenant_id,order_id,buyer_email) VALUES ('tenant-a','sandbox-quote','buyer@example.test')")
   await assert.rejects(startSandboxCheckout(db, {
     checkout() { assert.fail('must not start Pay on a paused catalog item') },
   }, checkoutContext), /checkout_unavailable/)
@@ -849,4 +853,70 @@ test('merchant grant collision rolls back application approval completely', asyn
   await assert.rejects(decideMerchantApplication(db,reviewer,app.application_id,{decision:'approved'}),/merchant_id_collision/)
   assert.equal(sql.prepare('SELECT status FROM store_merchant_applications').get().status,'pending')
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM store_merchant_owners').get().n,1)
+})
+
+test('merchant lifecycle is reviewer-only, atomic, audited and does not republish on reactivation', async t => {
+  const {db,sql}=fixture(t)
+  sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a','buyer-a',1),('tenant-a','reviewer',1); INSERT INTO store_catalog_reviewers VALUES ('tenant-a','reviewer',1),('tenant-a','buyer-a',1),('tenant-b','reviewer',1)")
+  const identities={buyer:request, reviewer:{tenantId:'tenant-a',buyerSubject:'reviewer'}, foreign:{tenantId:'tenant-b',buyerSubject:'reviewer'}}
+  const handle=createPurchaseHandler({db,sandboxCheckout:true,authenticate:async token=>identities[token]})
+  const call=(actor,path,method='GET',body)=>handle(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+actor,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}))
+  const app=await (await call('buyer','merchant-applications','POST',{display_name:'Shop',country_code:'NG'})).json()
+  const id=app.application_id
+  assert.equal((await call('reviewer','merchant-application-reviews/'+id,'PUT',{decision:'approved'})).status,200)
+  const sid=crypto.randomUUID()
+  sql.prepare("INSERT INTO store_catalog_submissions(tenant_id,merchant_id,submission_id,sku,country_code,title,amount_minor,currency,decision) VALUES('tenant-a',?,?,'guide','NG','Guide',1200,'NGN','approved')").run(id,sid)
+  sql.prepare("INSERT INTO store_pay_catalog_observations VALUES ('tenant-a',?,'product-guide','NG',1200,'NGN',1,CURRENT_TIMESTAMP)").run(id)
+  assert.equal((await call('reviewer','catalog-reviews/'+sid+'/pay-match','PUT',{merchant_id:id,product_id:'product-guide'})).status,200)
+  assert.equal((await call('reviewer','catalog-reviews/'+sid+'/sandbox-publish','PUT',{merchant_id:id})).status,200)
+  const path='merchant-management/'+id
+  const pause={active:0,expected_revision:0}
+  for(const actor of ['buyer','foreign']) assert.equal((await call(actor,path,'PUT',pause)).status,404)
+  assert.equal((await call('reviewer',path,'PUT',{...pause,actor_subject:'fake'})).status,400)
+  assert.equal((await call('reviewer',path,'PUT',pause)).status,200)
+  assert.equal((await call('reviewer',path,'PUT',pause)).status,404)
+  assert.deepEqual((await (await call('buyer','merchant-access')).json()).merchants,[])
+  assert.equal((await call('reviewer','catalog-reviews/'+sid+'/sandbox-publish','PUT',{merchant_id:id})).status,404)
+  assert.equal(sql.prepare("SELECT enabled FROM store_catalog WHERE sku='guide'").get().enabled,0)
+  assert.equal((await call('reviewer',path,'PUT',{active:1,expected_revision:0})).status,404)
+  assert.equal((await call('reviewer',path,'PUT',{active:1,expected_revision:1})).status,200)
+  assert.deepEqual((await (await call('buyer','merchant-access')).json()).merchants,[id])
+  assert.equal(sql.prepare("SELECT enabled FROM store_catalog WHERE sku='guide'").get().enabled,0)
+  assert.deepEqual(sql.prepare('SELECT active FROM store_merchant_access_history ORDER BY revision').all().map(x=>x.active),[0,1])
+  assert.deepEqual(sql.prepare('SELECT action FROM store_sandbox_catalog_audit ORDER BY event_id').all().map(x=>x.action),['published','paused'])
+})
+
+test('catalog search is tenant/region scoped, literal and excludes disabled products', async t => {
+  const {db,sql}=fixture(t)
+  sql.exec("UPDATE store_catalog SET title='Flight guide' WHERE sku='demo' AND tenant_id='tenant-a'")
+  const handle=createPurchaseHandler({db,authenticate:async()=>request})
+  const call=q=>handle(new Request('https://store.example/v1/store/catalog?country=NG&'+q,{headers:{Authorization:'Bearer fixture'}}))
+  const response=await call('q=FLIGHT')
+  assert.equal(response.status,200)
+  assert.deepEqual((await response.json()).items.map(x=>x.sku),['demo'])
+  for(const q of ['q=%25','q=disabled','q=%27%20OR%201%3D1']) assert.deepEqual((await (await call(q)).json()).items,[])
+  assert.equal((await call('q=a&q=b')).status,400)
+  assert.equal((await call('q='+'a'.repeat(101))).status,400)
+})
+
+test('delivery status discloses no storage information and gets revoked on refund', async t => {
+  const {db,sql,verify}=await downloadFixture(t)
+  const handle=createPurchaseHandler({db,authenticate:async token=>token==='buyer'?request:{...request,buyerSubject:'other'}})
+  const call=(token='buyer')=>handle(new Request('https://store.example/v1/store/orders/order-1/delivery',{headers:{Authorization:'Bearer '+token}}))
+  assert.equal((await call('other')).status,404)
+  assert.equal((await (await call()).json()).delivery_status,'payment_unverified')
+  await verify()
+  assert.equal((await (await call()).json()).delivery_status,'claim_required')
+  sql.exec("DELETE FROM store_download_assets")
+  assert.equal((await (await call()).json()).delivery_status,'file_pending')
+  sql.exec("INSERT INTO store_download_assets VALUES('tenant-a','pay-product-a','private/v1','etag-v1','guide.pdf')")
+  await grantPurchaseEntitlement(db,request)
+  assert.deepEqual(await (await call()).json(),{order_id:'order-1',delivery_status:'granted'})
+  const response=await servePurchaseDownload(db,{async get(){
+    sql.exec("UPDATE store_verified_purchases SET refunded_at=CURRENT_TIMESTAMP")
+    return {etag:'etag-v1',body:new Response('guide').body}
+  }},request)
+  assert.equal(response.status,404)
+  assert.equal((await (await call()).json()).delivery_status,'revoked')
+  await assert.rejects(grantPurchaseEntitlement(db,request),/download_unavailable/)
 })

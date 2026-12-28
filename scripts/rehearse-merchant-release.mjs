@@ -24,7 +24,8 @@ export const expectedMigrations = [
   "0014_sandbox_checkout_admission.sql",
   "0015_sandbox_catalog_audit.sql",
   "0016_merchant_inventory_counts.sql",
-  "0017_merchant_onboarding.sql"
+  "0017_merchant_onboarding.sql",
+  "0018_merchant_access_history.sql"
 ]
 export const expectedTables = [
   "central_pay_orders",
@@ -36,6 +37,7 @@ export const expectedTables = [
   "store_catalog_submissions",
   "store_download_assets",
   "store_inventory_counts",
+  "store_merchant_access_history",
   "store_merchant_applications",
   "store_merchant_owners",
   "store_pay_catalog_observations",

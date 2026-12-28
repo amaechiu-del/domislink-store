@@ -38,8 +38,16 @@ export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSu
       ON CONFLICT (tenant_id, order_id) DO NOTHING
     `).bind(verifiedEmail, tenantId, orderId, buyerSubject).run()
     const session = await db.prepare(`
-      SELECT buyer_email FROM store_sandbox_checkout_sessions WHERE tenant_id = ? AND order_id = ?
-    `).bind(tenantId, orderId).first()
+      SELECT session.buyer_email FROM store_sandbox_checkout_sessions AS session
+      JOIN central_pay_orders AS orders USING (tenant_id,order_id)
+      WHERE session.tenant_id = ? AND session.order_id = ? AND orders.buyer_subject = ?
+        AND (orders.sandbox_submission_id IS NULL OR EXISTS (
+          SELECT 1 FROM store_catalog AS catalog
+          WHERE catalog.tenant_id=orders.tenant_id AND catalog.sku=orders.sku
+            AND catalog.country_code=orders.country_code AND catalog.product_id=orders.product_id
+            AND catalog.sandbox_submission_id=orders.sandbox_submission_id AND catalog.enabled=1
+        ))
+    `).bind(tenantId, orderId, buyerSubject).first()
     if (!session) throw new Error('checkout_unavailable')
     const result = await pay.checkout({
       product_id: order.product_id,
