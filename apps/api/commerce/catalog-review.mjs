@@ -14,7 +14,7 @@ const reviewerAccess = `
 
 export async function listReviewQueue(db, { tenantId, buyerSubject }, after) {
   const { results } = await db.prepare(`
-    SELECT merchant_id, submission_id, sku, country_code, title, amount_minor, currency, submitted_at
+    SELECT merchant_id, submission_id, sku, country_code, title, amount_minor, currency, category, description, submitted_at
     FROM store_catalog_submissions AS submission
     WHERE tenant_id = ? AND submission_id > ? AND withdrawn_at IS NULL AND decision IS NULL
       AND ${reviewerAccess}
@@ -71,11 +71,11 @@ export function publishSandboxCatalogItem(db, { tenantId, buyerSubject }, submis
   return db.prepare(`
     INSERT INTO store_catalog (
       tenant_id, sku, product_id, country_code, amount_minor, currency, enabled,
-      sandbox_submission_id, sandbox_merchant_id, title, sandbox_visibility_actor, sandbox_visibility_event
+      sandbox_submission_id, sandbox_merchant_id, title, category, description, sandbox_visibility_actor, sandbox_visibility_event
     )
     SELECT submission.tenant_id, submission.sku, matched.product_id, submission.country_code,
       submission.amount_minor, submission.currency, 1,
-      submission.submission_id, submission.merchant_id, submission.title, ?, ?
+      submission.submission_id, submission.merchant_id, submission.title, submission.category, submission.description, ?, ?
     FROM store_catalog_submissions AS submission
     JOIN store_catalog_pay_matches AS matched USING (tenant_id, merchant_id, submission_id)
     JOIN store_pay_catalog_observations AS observation
@@ -90,7 +90,7 @@ export function publishSandboxCatalogItem(db, { tenantId, buyerSubject }, submis
   WHERE merchant_owner.tenant_id=submission.tenant_id AND merchant_owner.merchant_id=submission.merchant_id
     AND merchant_owner.active=1)
       AND ${reviewerAccess}
-    ON CONFLICT (tenant_id, sku, country_code) DO UPDATE SET title = excluded.title, enabled = 1,
+    ON CONFLICT (tenant_id, sku, country_code) DO UPDATE SET title = excluded.title, category = excluded.category, description = excluded.description, enabled = 1,
       sandbox_visibility_actor = CASE WHEN store_catalog.enabled = 0
         THEN excluded.sandbox_visibility_actor ELSE store_catalog.sandbox_visibility_actor END,
       sandbox_visibility_event = CASE WHEN store_catalog.enabled = 0
@@ -135,7 +135,7 @@ export async function listSandboxCatalogAudit(db, { tenantId, buyerSubject }, af
 export async function listApprovedSandboxSubmissions(db, { tenantId, buyerSubject }, after) {
   const { results } = await db.prepare(`
     SELECT submission.merchant_id, submission.submission_id, submission.sku, submission.title,
-      submission.country_code, submission.amount_minor, submission.currency,
+      submission.country_code, submission.amount_minor, submission.currency, submission.category, submission.description,
       matched.product_id AS matched_product_id,
       CASE WHEN NOT EXISTS (SELECT 1 FROM store_merchant_owners AS merchant_owner
   WHERE merchant_owner.tenant_id=submission.tenant_id AND merchant_owner.merchant_id=submission.merchant_id

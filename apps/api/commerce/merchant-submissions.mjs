@@ -1,6 +1,6 @@
 import { merchantIdentifier } from './merchant-catalog.mjs'
 
-const fields = 'submission_id, sku, country_code, title, amount_minor, currency, submitted_at, withdrawn_at, decision, reviewed_at'
+const fields = 'submission_id, sku, country_code, title, amount_minor, currency, category, description, submitted_at, withdrawn_at, decision, reviewed_at'
 
 export async function submitDraft(db, identity, merchantId, { sku, country_code }) {
   if (typeof sku !== 'string' || !merchantIdentifier.test(sku) ||
@@ -8,10 +8,10 @@ export async function submitDraft(db, identity, merchantId, { sku, country_code 
   const scope = [identity.tenantId, merchantId, identity.buyerSubject]
   await db.prepare(`
     INSERT INTO store_catalog_submissions (
-      tenant_id, merchant_id, submission_id, sku, country_code, title, amount_minor, currency
+      tenant_id, merchant_id, submission_id, sku, country_code, title, amount_minor, currency, category, description
     )
     SELECT draft.tenant_id, draft.merchant_id, ?, draft.sku, draft.country_code,
-      draft.title, draft.amount_minor, draft.currency
+      draft.title, draft.amount_minor, draft.currency, draft.category, draft.description
     FROM store_catalog_drafts AS draft
     JOIN store_merchant_owners AS owner USING (tenant_id, merchant_id)
     WHERE owner.tenant_id = ? AND owner.merchant_id = ? AND owner.buyer_subject = ?

@@ -1,3 +1,4 @@
+import { storeCategories } from '../../../shared/store-categories.mjs'
 import { useState } from 'react'
 
 function send(method, data) {
@@ -7,6 +8,8 @@ function send(method, data) {
 function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets }) {
   const [country, setCountry] = useState('NG')
   const [drafts, setDrafts] = useState(null)
+  const [editing, setEditing] = useState(null)
+  const [formRevision,setFormRevision]=useState(0)
   const [submissions, setSubmissions] = useState(null)
   const [notice, setNotice] = useState('')
   const [dashboard,setDashboard]=useState(null)
@@ -28,8 +31,11 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
     await read(path + '/drafts', send('PUT', {
       sku: fields.get('sku'), title: fields.get('title'), country_code: code,
       currency: String(fields.get('currency')).toUpperCase(), amount_minor: amount,
+      category: fields.get('category'), description: fields.get('description'),
     }))
-    setNotice('Draft saved.')
+    setNotice('Draft saved. Previously submitted versions are unchanged.')
+    setEditing(null)
+    setFormRevision(value=>value+1)
     await load('drafts')
   }
 
@@ -80,7 +86,7 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
     <div>
       <h3>Catalog for {merchant}</h3>
       <label>Merchant catalog country <input maxLength={2} value={country} disabled={busy}
-        onChange={event => { setCountry(event.target.value); setDrafts(null); setSubmissions(null); setDashboard(null); setAssets(null); setFulfillment(null); setNotice('') }} /></label>
+        onChange={event => { setCountry(event.target.value); setEditing(null); setFormRevision(value=>value+1); setDrafts(null); setSubmissions(null); setDashboard(null); setAssets(null); setFulfillment(null); setNotice('') }} /></label>
       <h3>Merchant dashboard</h3>
       <button disabled={busy} onClick={()=>run(()=>loadFulfillment())}>Load order fulfillment</button>
       {fulfillment && <ul>{fulfillment.items.map(item=><li key={item.order_id}>
@@ -99,18 +105,25 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
           <span>Verified amount: {row.verified_minor} minor units · Refunded: {row.refunded_minor} minor units</span>
         </li>)}</ul> : <p>No attributed sandbox orders yet.</p>}
       </div>}
-      <form onSubmit={event => { event.preventDefault(); run(() => save(event)) }}>
-        <label>SKU <input name="sku" required maxLength={128} /></label>
-        <label>Product title <input name="title" required maxLength={160} /></label>
-        <label>Amount in minor units <input name="amount_minor" type="number" min="1" step="1" required /></label>
-        <label>Currency <input name="currency" defaultValue="NGN" required maxLength={3} /></label>
+      <h4>{editing ? 'Edit draft' : 'New product draft'}</h4>
+      <form key={formRevision} onSubmit={event => { event.preventDefault(); run(() => save(event)) }}>
+        <label>SKU <input name="sku" required maxLength={128} defaultValue={editing?.sku??''} readOnly={Boolean(editing)} /></label>
+        <label>Product title <input name="title" required maxLength={160} defaultValue={editing?.title??''} /></label>
+        <label>Category <select name="category" defaultValue={editing?.category??'uncategorized'}>{Object.entries(storeCategories).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+        <label>Product description <textarea name="description" defaultValue={editing?.description??''} maxLength={400} rows={3} placeholder="Describe the digital product, what is included and any requirements." /></label>
+        <label>Amount in minor units <input name="amount_minor" type="number" min="1" step="1" required defaultValue={editing?.amount_minor??''} /></label>
+        <label>Currency <input name="currency" defaultValue={editing?.currency??'NGN'} required maxLength={3} /></label>
         <button disabled={busy}>Save draft</button>
+        {editing && <button type="button" disabled={busy} onClick={()=>{setEditing(null);setFormRevision(value=>value+1)}}>Cancel edit</button>}
       </form>
       {notice && <p role="status">{notice}</p>}
       <button disabled={busy} onClick={() => run(() => load('drafts'))}>Load drafts</button>
       {drafts?.items.length > 0 && <ul>{drafts.items.map(item => (
         <li key={item.sku}>
           <span>{item.title} · {item.sku}</span>
+          <button disabled={busy} type="button" onClick={()=>{setEditing(item);setFormRevision(value=>value+1)}}>Edit draft</button>
+          <span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>
+          {item.description && <p>{item.description}</p>}
           <span>{item.stock_units == null ? 'Inventory not tracked' : item.stock_units === 0
             ? 'Out of stock · 0 units' : `${item.stock_units} units on hand`}</span>
           {Number.isSafeInteger(item.stock_revision) && <form key={item.stock_revision} onSubmit={event => {
@@ -138,6 +151,8 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
       {submissions?.items.length > 0 && <ul>{submissions.items.map(item => (
         <li key={item.submission_id}>
           <span>{item.title} · {item.withdrawn_at ? 'Withdrawn' : item.decision ?? 'Awaiting review'}</span>
+          <span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>
+          {item.description && <p>{item.description}</p>}
           {merchantAssets && item.decision==='approved' && !item.withdrawn_at &&
             <form onSubmit={event=>{event.preventDefault();run(()=>upload(event,item))}}>
               <label>Private digital file (max 5 MB; load latest files before revising)<input name="asset" type="file" required disabled={busy}/></label>
@@ -196,6 +211,8 @@ function SandboxCatalogReview({ busy, run, read }) {
       {approved?.items.length > 0 && <ul>{approved.items.map(item => (
         <li key={item.submission_id}>
           <span>{item.title} · {item.merchant_id} · {item.visibility}</span>
+          <span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>
+          {item.description && <p>{item.description}</p>}
           <span>{{
             merchant_suspended: 'Merchant access is suspended or unavailable.',
             match_required: 'Match a verified Pay sandbox product first.',
@@ -258,6 +275,8 @@ function CatalogReviewer({ busy, run, read }) {
       {queue?.items.length > 0 && <ul>{queue.items.map(item => (
         <li key={item.submission_id}>
           <span>{item.title} · {item.merchant_id} · {item.country_code} · {item.amount_minor} minor units ({item.currency})</span>
+          <span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>
+          {item.description && <p>{item.description}</p>}
           <button disabled={busy} onClick={() => run(() => decide(item, 'approved'))}>Approve</button>
           <button disabled={busy} onClick={() => run(() => decide(item, 'rejected'))}>Reject</button>
         </li>

@@ -60,7 +60,9 @@
   cursor: default;
 }
 
-.store-account input {
+.store-account input,
+.store-account textarea,
+.store-account select {
   max-width: 100%;
   padding: .45rem;
   border: 1px solid #647568;
@@ -81,3 +83,6 @@
 .store-receipt-details dd {
   margin: .1rem 0 .6rem;
 }
+
+.store-account li p { flex: 1 0 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
+.store-account textarea { box-sizing: border-box; resize: vertical; }

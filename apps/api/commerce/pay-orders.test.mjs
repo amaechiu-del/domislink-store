@@ -35,6 +35,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0021_merchant_asset_revisions.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0022_store_preferences.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0023_buyer_saved_products.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0024_catalog_discovery_metadata.sql', import.meta.url), 'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -456,7 +457,7 @@ test('merchant draft access follows active ownership and never publishes to the 
   })(new Request('https://store.example/v1/store/merchants/merchant-a/drafts?country=NG', {
     method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body,
   }))
-  const draft = { sku: 'draft', country_code: 'NG', title: 'First draft', amount_minor: 1200, currency: 'NGN' }
+  const draft = { sku: 'draft', country_code: 'NG', title: 'First draft', amount_minor: 1200, currency: 'NGN', category: 'uncategorized', description: '' }
   const body = JSON.stringify({ ...draft, enabled: true, product_id: 'ignored' })
   assert.equal((await call('buyer-b', 'PUT', body)).status, 404)
   assert.deepEqual(await (await call('buyer-a', 'PUT', body)).json(), draft)
@@ -474,7 +475,7 @@ test('merchant submissions keep a stable review snapshot across edits, retries a
   const { db, sql } = fixture(t)
   sql.exec(`
     INSERT INTO store_merchant_owners VALUES ('tenant-a', 'merchant-a', 'buyer-a', 1);
-    INSERT INTO store_catalog_drafts VALUES ('tenant-a', 'merchant-a', 'draft', 'NG', 'Draft', 1200, 'NGN')
+    INSERT INTO store_catalog_drafts(tenant_id,merchant_id,sku,country_code,title,amount_minor,currency) VALUES ('tenant-a', 'merchant-a', 'draft', 'NG', 'Draft', 1200, 'NGN')
   `)
   const handler = createPurchaseHandler({
     db,
@@ -511,7 +512,7 @@ test('catalog review excludes merchant owners, records one decision and permits 
   sql.exec(`
     INSERT INTO store_merchant_owners VALUES ('tenant-a', 'merchant-a', 'buyer-a', 1);
     INSERT INTO store_catalog_reviewers VALUES ('tenant-a', 'buyer-a', 1), ('tenant-a', 'reviewer-a', 1);
-    INSERT INTO store_catalog_drafts VALUES ('tenant-a', 'merchant-a', 'draft', 'NG', 'Draft', 1200, 'NGN')
+    INSERT INTO store_catalog_drafts(tenant_id,merchant_id,sku,country_code,title,amount_minor,currency) VALUES ('tenant-a', 'merchant-a', 'draft', 'NG', 'Draft', 1200, 'NGN')
   `)
   const handler = createPurchaseHandler({
     db,
@@ -654,7 +655,7 @@ function stockFixture(t) {
   sql.exec(`
     INSERT INTO store_merchant_owners VALUES
       ('tenant-a','m1','owner-a',1),('tenant-a','m2','owner-b',1),('tenant-b','m1','owner-b',1);
-    INSERT INTO store_catalog_drafts VALUES
+    INSERT INTO store_catalog_drafts(tenant_id,merchant_id,sku,country_code,title,amount_minor,currency) VALUES
       ('tenant-a','m1','guide','NG','Guide NG',1000,'NGN'),
       ('tenant-a','m1','guide','GH','Guide GH',1000,'GHS'),
       ('tenant-a','m2','guide','NG','Other Merchant Guide',1000,'NGN'),
@@ -929,7 +930,7 @@ test('delivery status discloses no storage information and gets revoked on refun
 test('merchant dashboard reports only owned new sandbox orders by currency and region', async t => {
   const {db,sql}=fixture(t)
   sql.exec(`INSERT INTO store_merchant_owners VALUES ('tenant-a','merchant-a','owner-a',1),('tenant-a','merchant-b','owner-b',1),('tenant-b','merchant-a','owner-b',1);
-    INSERT INTO store_catalog_drafts VALUES ('tenant-a','merchant-a','guide','NG','Guide',1200,'NGN');
+    INSERT INTO store_catalog_drafts(tenant_id,merchant_id,sku,country_code,title,amount_minor,currency) VALUES ('tenant-a','merchant-a','guide','NG','Guide',1200,'NGN');
     INSERT INTO store_catalog(tenant_id,sku,product_id,country_code,amount_minor,currency,enabled,sandbox_submission_id,sandbox_merchant_id,title)
       VALUES ('tenant-a','guide','pay-product-guide','NG',1200,'NGN',1,'sub-a','merchant-a','Guide'),
       ('tenant-a','other-guide','pay-product-other','NG',500,'USD',1,'sub-b','merchant-b','Other guide')`)
@@ -1138,4 +1139,69 @@ test('communications preflight is reviewer restricted',async t=>{
  assert.equal(calls,0)
  assert.equal((await call('reviewer')).status,200)
  assert.equal(calls,1)
+})
+
+test('catalog metadata is validated, frozen at submission, independently reviewed and published only in sandbox',async t=>{
+ const {db,sql}=fixture(t)
+ sql.exec("INSERT INTO store_merchant_owners VALUES('tenant-a','merchant-a','buyer-a',1); INSERT INTO store_catalog_reviewers VALUES('tenant-a','reviewer',1); INSERT INTO store_buyer_memberships VALUES('tenant-a','buyer-a',1)")
+ const handler=createPurchaseHandler({db,sandboxCheckout:true,authenticate:async token=>({tenantId: token==='foreign'?'tenant-b':'tenant-a',buyerSubject:token})})
+ const call=(actor,path,method='GET',body)=>handler(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+actor,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}))
+ const draft={sku:'course',country_code:'NG',title:'Aviation course',amount_minor:4200,currency:'NGN',category:'education',description:'Instrument navigation training'}
+ const base='merchants/merchant-a/'
+ for(const bad of [{category:'fictional'},{description:'x'.repeat(401)},{description:42},{description:'bad\u0000text'}]){
+  assert.equal((await call('buyer-a',base+'drafts','PUT',{...draft,...bad})).status,400)
+ }
+ assert.equal((await call('foreign',base+'drafts','PUT',draft)).status,404)
+ assert.deepEqual(await (await call('buyer-a',base+'drafts','PUT',draft)).json(),draft)
+ const submitted=await (await call('buyer-a',base+'submissions','POST',{sku:draft.sku,country_code:'NG'})).json()
+ assert.equal(submitted.description,draft.description)
+ assert.equal(submitted.category,'education')
+ await call('buyer-a',base+'drafts','PUT',{...draft,description:'Changed after submission',category:'media'})
+ const queue=(await (await call('reviewer','catalog-reviews')).json()).items
+ assert.equal(queue[0].description,draft.description)
+ assert.equal(queue[0].category,'education')
+ assert.equal((await (await call('buyer-a','catalog?country=NG&category=education')).json()).items.length,0)
+ const review='catalog-reviews/'+submitted.submission_id
+ assert.equal((await call('buyer-a',review,'PUT',{merchant_id:'merchant-a',decision:'approved'})).status,404)
+ assert.equal((await call('reviewer',review,'PUT',{merchant_id:'merchant-a',decision:'approved'})).status,200)
+ sql.exec("INSERT INTO store_pay_catalog_observations(tenant_id,merchant_id,country_code,product_id,amount_minor,currency,enabled,observed_at) VALUES('tenant-a','merchant-a','NG','course-pay',4200,'NGN',1,CURRENT_TIMESTAMP)")
+ assert.equal((await call('reviewer',review+'/pay-match','PUT',{merchant_id:'merchant-a',product_id:'course-pay'})).status,200)
+ assert.equal((await call('reviewer',review+'/sandbox-publish','PUT',{merchant_id:'merchant-a'})).status,200)
+ const results=(await (await call('buyer-a','catalog?country=NG&category=education&q=navigation')).json()).items
+ assert.equal(results.length,1)
+ assert.equal(results[0].description,draft.description)
+ assert.equal(results[0].category,'education')
+ for(const path of ['catalog?country=NG&category=media','catalog?country=US&category=education','catalog?country=NG&q=Changed']) assert.deepEqual((await (await call('buyer-a',path)).json()).items,[])
+ assert.deepEqual((await (await call('foreign','catalog?country=NG&category=education')).json()).items,[])
+ assert.equal((await call('buyer-a','catalog?country=NG&category=bad')).status,400)
+ assert.equal((await call('buyer-a','catalog?country=NG&category=media&category=education')).status,400)
+ const production=createPurchaseHandler({db,authenticate:async()=>request})
+ assert.deepEqual((await (await production(new Request('https://store.example/v1/store/catalog?country=NG&category=education',{headers:{Authorization:'Bearer fixture'}}))).json()).items,[])
+ assert.equal((await call('buyer-a','saved-products/course?country=NG','PUT')).status,204)
+ assert.equal((await (await call('buyer-a','saved-products?country=NG')).json()).items[0].description,draft.description)
+ assert.equal((await call('reviewer',review+'/sandbox-pause','PUT',{merchant_id:'merchant-a'})).status,200)
+ const saved=(await (await call('buyer-a','saved-products?country=NG')).json()).items[0]
+ assert.equal(saved.description,null)
+ assert.equal(saved.category,null)
+ assert.equal(saved.available,0)
+})
+
+test('discovery category pagination is stable, region-specific and currency-specific',async t=>{
+ const {db,sql}=fixture(t)
+ const insert=sql.prepare("INSERT INTO store_catalog(tenant_id,sku,product_id,country_code,amount_minor,currency,enabled,category,description) VALUES(?,?,?,?,?,?,1,?,?)")
+ for(let i=0;i<27;i++) insert.run('tenant-a','book-'+String(i).padStart(2,'0'),'pay-'+i,'NG',2000,'NGN','books','Reference book')
+ insert.run('tenant-a','foreign-market','pay-us','US',2000,'NGN','books','Reference book')
+ insert.run('tenant-a','different-currency','pay-usd','NG',2000,'USD','books','Reference book')
+ insert.run('tenant-b','foreign-tenant','pay-foreign','NG',2000,'NGN','books','Reference book')
+ const handle=createPurchaseHandler({db,authenticate:async()=>request})
+ const read=async after=>(await (await handle(new Request('https://store.example/v1/store/catalog?country=NG&category=books&currency=NGN&after='+after,{headers:{Authorization:'Bearer fixture'}}))).json())
+ const first=await read('')
+ assert.equal(first.items.length,25)
+ assert.equal(first.next_cursor,'book-24')
+ const next=await read(first.next_cursor)
+ assert.deepEqual(next.items.map(row=>row.sku),['book-25','book-26'])
+ assert.equal(next.next_cursor,null)
+ const old=sql.prepare("SELECT category,description FROM store_catalog WHERE tenant_id='tenant-a' AND sku='demo'").get()
+ assert.equal(old.category,'uncategorized')
+ assert.equal(old.description,'')
 })

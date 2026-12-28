@@ -1,3 +1,4 @@
+import { isStoreCategory } from '../../../shared/store-categories.mjs'
 import {listSavedProducts,saveProduct,removeProduct} from './saved-products.mjs'
 import { preferencesResponse } from './store-preferences.mjs'
 import { merchantDashboard, listMerchantFulfillment } from './merchant-dashboard.mjs'
@@ -101,6 +102,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     let countryCode
     let search = ''
     let currency=''
+    let category=''
     if (merchant && !merchantIdentifier.test(merchant[1])) return reply(400)
     if (session || ecosystem || preferences || comms) {
       if (url.search) return reply(400)
@@ -117,6 +119,9 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
           search = (queries[0] ?? '').trim()
           const currencyFilters=url.searchParams.getAll('currency')
           currency=currencyFilters[0]??''
+          const categories=url.searchParams.getAll('category')
+          category=categories[0]??''
+          if(categories.length>1 || (category&&!isStoreCategory(category))) return reply(400)
           if(currencyFilters.length>1 || (currency&&!/^[A-Z]{3}$/.test(currency))) return reply(400)
           if (queries.length > 1 || search.length > 100 || /[\u0000-\u001f\u007f]/.test(search)) return reply(400)
         }
@@ -240,7 +245,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       }
       if (action === 'history') return json(await listBuyerOrders(db, context, after))
       if (action === 'list') return json(await listPurchaseDownloads(db, context, after))
-      if (action === 'catalog') return json(await listStoreCatalog(db, { tenantId, countryCode, after, sandboxCheckout, search, currency }))
+      if (action === 'catalog') return json(await listStoreCatalog(db, { tenantId, countryCode, after, sandboxCheckout, search, currency, category }))
       if (action === 'order') {
         if (request.method === 'GET') {
           const order = await getBuyerOrder(db, context)

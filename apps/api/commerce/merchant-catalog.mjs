@@ -1,33 +1,36 @@
+import { isStoreCategory } from '../../../shared/store-categories.mjs'
 import { merchantIdentifier } from './merchant-identifiers.mjs'
 import { latestInventoryRevision } from './merchant-inventory.mjs'
 
 export { merchantIdentifier }
 
 export function saveCatalogDraft(db, identity, merchantId, input) {
-  const { sku, country_code, title, amount_minor, currency } = input
+  const { sku, country_code, title, amount_minor, currency, category = 'uncategorized', description = '' } = input
   if (typeof sku !== 'string' || !merchantIdentifier.test(sku) ||
       typeof country_code !== 'string' || !/^[A-Z]{2}$/.test(country_code) ||
       typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency) ||
       typeof title !== 'string' || !title.trim() || title.length > 160 ||
+      !isStoreCategory(category) || typeof description !== 'string' || description.length > 400 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(description) ||
       !Number.isSafeInteger(amount_minor) || amount_minor < 1) throw new Error('invalid_order')
 
   return db.prepare(`
     INSERT INTO store_catalog_drafts (
-      tenant_id, merchant_id, sku, country_code, title, amount_minor, currency
+      tenant_id, merchant_id, sku, country_code, title, amount_minor, currency, category, description
     )
-    SELECT tenant_id, merchant_id, ?, ?, ?, ?, ?
+    SELECT tenant_id, merchant_id, ?, ?, ?, ?, ?, ?, ?
     FROM store_merchant_owners
     WHERE tenant_id = ? AND merchant_id = ? AND buyer_subject = ? AND active = 1
     ON CONFLICT (tenant_id, merchant_id, country_code, sku) DO UPDATE SET
-      title = excluded.title, amount_minor = excluded.amount_minor, currency = excluded.currency
-    RETURNING sku, country_code, title, amount_minor, currency
-  `).bind(sku, country_code, title.trim(), amount_minor, currency,
+      title = excluded.title, amount_minor = excluded.amount_minor, currency = excluded.currency,
+      category = excluded.category, description = excluded.description
+    RETURNING sku, country_code, title, amount_minor, currency, category, description
+  `).bind(sku, country_code, title.trim(), amount_minor, currency, category, description.trim(),
     identity.tenantId, merchantId, identity.buyerSubject).first()
 }
 
 export async function listCatalogDrafts(db, identity, merchantId, countryCode, after) {
   const { results } = await db.prepare(`
-    SELECT draft.sku, draft.country_code, draft.title, draft.amount_minor, draft.currency,
+    SELECT draft.sku, draft.country_code, draft.title, draft.amount_minor, draft.currency, draft.category, draft.description,
       stock.units AS stock_units, COALESCE(stock.revision,0) AS stock_revision
     FROM store_catalog_drafts AS draft
     LEFT JOIN store_inventory_counts AS stock

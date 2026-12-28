@@ -1,3 +1,4 @@
+import { storeCategories } from '../../../shared/store-categories.mjs'
 import StoreBrand from './StoreBrand.jsx'
 import './App.css'
 import StorePreferences from './StorePreferences.jsx'
@@ -27,6 +28,7 @@ export default function StoreAccount({ clientId }) {
   const [catalog, setCatalog] = useState(null)
   const [saved,setSaved]=useState(null)
   const [search, setSearch] = useState('')
+  const [category, setCategory] = useState('')
   const [purchases, setPurchases] = useState(null)
   const [history, setHistory] = useState(null)
   const [order, setOrder] = useState(null)
@@ -82,7 +84,7 @@ export default function StoreAccount({ clientId }) {
 
   async function loadCatalog(after = '') {
     const code = normalizeCountry(country)
-    const data = await read('/v1/store/catalog?' + new URLSearchParams({ country: code, after, q: search.trim(), currency: preferredCurrency }))
+    const data = await read('/v1/store/catalog?' + new URLSearchParams({ country: code, after, q: search.trim(), currency: preferredCurrency, category }))
     setCatalog(validateCatalogPage(data, code, after ? catalog : null))
   }
 
@@ -229,12 +231,15 @@ export default function StoreAccount({ clientId }) {
             {preferredCurrency && <p>Showing offers priced in {preferredCurrency}. No currency conversion.</p>}
             <form onSubmit={event => { event.preventDefault(); run(() => loadCatalog()) }}>
               <label>Country code <input value={country} onChange={event => { setCountry(event.target.value); setCatalog(null); setSaved(null) }} disabled={busy} maxLength={2} pattern="[A-Za-z]{2}" required /></label>
-              <label>Search products <input value={search} onChange={event => { setSearch(event.target.value); setCatalog(null) }} disabled={busy} maxLength={100} placeholder="Name or product code" /></label>
+              <label>Search products <input value={search} onChange={event => { setSearch(event.target.value); setCatalog(null) }} disabled={busy} maxLength={100} placeholder="Name, description or product code" /></label>
+              <label>Category <select value={category} disabled={busy} onChange={event=>{setCategory(event.target.value);setCatalog(null)}}><option value="">All categories</option>{Object.entries(storeCategories).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
               <button disabled={busy}>Search catalog</button>
             </form>
             {catalog && (catalog.items.length ? (
               <ul>{catalog.items.map(item => (
                 <li key={item.sku}><span>{item.title ?? item.sku} · {money(item)}</span>
+                  <span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>
+                  {item.description && <p>{item.description}</p>}
                   <button disabled={busy} onClick={() => run(() => quote(item.sku))}>Get quote</button>
                   <button disabled={busy} onClick={()=>run(()=>changeSaved(item.sku,'PUT'))}>Save product</button>
                 </li>
@@ -247,7 +252,7 @@ export default function StoreAccount({ clientId }) {
             <button disabled={busy} onClick={()=>run(()=>loadSaved())}>Load saved products</button>
             {saved && <ul>{saved.items.map(item=><li key={item.sku}>
               <span>{item.available===1?(item.title??item.sku)+' · '+money(item):item.sku+' · Currently unavailable'}</span>
-              {item.available===1 && <button disabled={busy} onClick={()=>run(()=>quote(item.sku,saved))}>Get quote</button>}
+              {item.available===1 && <><span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>{item.description && <p>{item.description}</p>}<button disabled={busy} onClick={()=>run(()=>quote(item.sku,saved))}>Get quote</button></>}
               <button disabled={busy} onClick={()=>run(()=>changeSaved(item.sku,'DELETE'))}>Remove</button>
             </li>)}</ul>}
             {saved && !saved.items.length && <p>No products saved in this country.</p>}

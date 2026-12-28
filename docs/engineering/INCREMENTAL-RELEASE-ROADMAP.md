@@ -20,3 +20,9 @@ Authenticated Cloudflare access and actual frontend build verification pending. 
 
 ## December 28 update
 Review branch now includes 21 local migration files, merchant onboarding/access, stock, review, sandbox checkout, buyer fulfillment and immutable merchant asset revisions. Central Registry bootstrap manifest and guarded reader use the existing central service. Hosted preview, staging bindings, SSO registration, migration acceptance and production deployment remain unverified. Native Android packages are excluded: the Store is an installable browser PWA.
+
+### December 28: product discovery batch
+- Merchant draft editing now supports bounded plain-text descriptions and a shared category taxonomy. Submissions snapshot both fields; independent reviewers see exactly what was submitted.
+- Buyer catalog filters by category, country, currency and literal title/description search. Saved items display current approved metadata; unavailable items hide it.
+- Local schema migration 0024 is additive. Existing items retain their identifiers, amounts, visibility and grants. Apply only to the approved staging target after checking its ledger; no remote migration was run here.
+- No change to payment flags, central service permissions, production deployment or hosted SSO acceptance. The guarded Pages preview job still requires a configured Pages token and explicit preview-enable repository variable.

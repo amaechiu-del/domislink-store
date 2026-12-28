@@ -6,7 +6,9 @@ export async function listSavedProducts(db,identity,country,after,sandboxCheckou
     CASE WHEN ${visible} THEN 1 ELSE 0 END AS available,
     CASE WHEN ${visible} THEN catalog.title ELSE NULL END AS title,
     CASE WHEN ${visible} THEN catalog.amount_minor ELSE NULL END AS amount_minor,
-    CASE WHEN ${visible} THEN catalog.currency ELSE NULL END AS currency
+    CASE WHEN ${visible} THEN catalog.currency ELSE NULL END AS currency,
+    CASE WHEN ${visible} THEN catalog.category ELSE NULL END AS category,
+    CASE WHEN ${visible} THEN catalog.description ELSE NULL END AS description
     FROM store_saved_products AS saved
     LEFT JOIN store_catalog AS catalog USING(tenant_id,country_code,sku)
     WHERE saved.tenant_id=?1 AND saved.buyer_subject=?2 AND saved.country_code=?3 AND saved.sku>?4 AND ${member}
