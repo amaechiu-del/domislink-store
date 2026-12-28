@@ -28,3 +28,13 @@ test('invalid money fields, duplicates and empty continuation fail closed', () =
   }
   assert.throws(() => validateCatalogPage(page('NG',[],'a'),'NG'))
 })
+
+test('fresh quote validation rejects wrong order, market, SKU and invalid prices; highlights changed prices',async()=>{
+ const {validateOrderQuote}=await import('../apps/web/src/catalog-region.js')
+ const context={id:'order',sku:'a',country:'NG',listing:item('a')}
+ const quote={order_id:'order',sku:'a',country_code:'NG',currency:'NGN',amount_minor:10000}
+ assert.equal(validateOrderQuote(quote,context).priceChanged,false)
+ assert.equal(validateOrderQuote({...quote,amount_minor:12000},context).priceChanged,true)
+ assert.equal(validateOrderQuote({...quote,currency:'USD'},context).priceChanged,true)
+ for(const changed of [{order_id:'other'},{country_code:'US'},{sku:'b'},{amount_minor:0},{amount_minor:12.9},{currency:'USDx'}])assert.throws(()=>validateOrderQuote({...quote,...changed},context))
+})

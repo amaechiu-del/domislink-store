@@ -24,7 +24,7 @@ export async function merchantDashboard(db,identity,merchantId,country) {
       AND purchase.intent_id=orders.central_intent_id AND purchase.sku=orders.sku
       AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
     WHERE orders.tenant_id=?1 AND orders.sandbox_merchant_id=?2 AND orders.country_code=?4
-      AND orders.sandbox_submission_id IS NOT NULL AND ${access}
+      AND orders.cancelled_at IS NULL AND orders.sandbox_submission_id IS NOT NULL AND ${access}
     GROUP BY orders.currency ORDER BY orders.currency LIMIT 101`).bind(...args).all()
   if (results.length>100) throw new Error('dashboard_unavailable')
   // Recheck access before returning any information following the second read.
@@ -53,7 +53,7 @@ export async function listMerchantFulfillment(db,identity,merchantId,country,aft
     LEFT JOIN store_purchase_entitlements AS grant_row ON grant_row.tenant_id=orders.tenant_id
       AND grant_row.order_id=orders.order_id AND grant_row.buyer_subject=orders.buyer_subject
     WHERE orders.tenant_id=?1 AND orders.sandbox_merchant_id=?2 AND orders.country_code=?4
-      AND orders.sandbox_submission_id IS NOT NULL AND orders.order_id>?5 AND ${access}
+      AND orders.cancelled_at IS NULL AND orders.sandbox_submission_id IS NOT NULL AND orders.order_id>?5 AND ${access}
     ORDER BY orders.order_id LIMIT 26`).bind(identity.tenantId,merchantId,identity.buyerSubject,country,after).all()
   const items=results.slice(0,25)
   return {items,next_cursor:results.length>25?items.at(-1).order_id:null}

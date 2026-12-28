@@ -7,10 +7,12 @@ import StoreMerchant from './StoreMerchant.jsx'
 import { useEffect, useRef, useState } from 'react'
 import { beginStoreSignIn, finishStoreSignIn, storeRequest, prepareStoreSession, enrollStoreBuyer } from './store-session'
 import './StoreAccount.css'
-import { normalizeCountry, validateCatalogPage, catalogQuoteCountry } from './catalog-region.js'
+import { normalizeCountry, validateCatalogPage, catalogQuoteCountry, validateOrderQuote } from './catalog-region.js'
 
 const orderStates = {
   quoted: 'Quoted',
+  cancelled:'Cancelled before checkout',
+  checkout_started:'Checkout started; payment status pending',
   awaiting_verification: 'Awaiting payment verification',
   verified: 'Payment verified',
   refunded: 'Refunded',
@@ -103,6 +105,8 @@ export default function StoreAccount({ clientId }) {
 
   async function quote(sku,source=catalog) {
     const selectedCountry = catalogQuoteCountry(source, country, sku)
+    const listing=source.items.find(item=>item.sku===sku)
+    setOrder(null)
     setReceipt(null)
     setDelivery(null)
     setCheckoutUrl(null)
@@ -117,9 +121,17 @@ export default function StoreAccount({ clientId }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sku, country_code: country }),
     })
-    setOrder({ ...data, status: 'quoted' })
+    const result=validateOrderQuote(data,{id,sku,country,listing})
+    setOrder(result.order)
+    if(result.priceChanged)setMessage('The price changed since you viewed this product. Review the new quote before continuing.')
     quoteAttempt.current = null
     setHistory(null)
+  }
+
+  async function cancelQuote(){
+    const data=await read('/v1/store/orders/'+encodeURIComponent(order.order_id)+'/cancel',{method:'POST'})
+    if(data?.order_id!==order.order_id||data.status!=='cancelled')throw new Error('Cancellation could not be verified.')
+    setOrder(data);setCheckoutUrl(null);setDelivery(null);setHistory(null);setMessage('Unstarted quote cancelled. No payment or refund was made.')
   }
 
   async function loadSaved(after=''){
@@ -179,8 +191,10 @@ export default function StoreAccount({ clientId }) {
       if (url.origin !== 'https://checkout.paystack.com' || url.username || url.password) {
         throw new Error('The checkout link could not be verified.')
       }
+      setOrder(previous=>({...previous,status:'awaiting_verification'}))
       setCheckoutUrl(url.href)
     } else {
+      setOrder(previous=>({...previous,status:'checkout_started'}))
       setMessage('Checkout is pending. Check the order again before retrying.')
     }
   }
@@ -293,11 +307,12 @@ export default function StoreAccount({ clientId }) {
               <>
                 <p>{order.sku} · {money(order)} · {orderStates[order.status]}</p>
                 <p>Order ID <code>{order.order_id}</code></p>
-                {import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' && sandboxCheckout && order.status !== 'verified' && order.status !== 'refunded' &&
+                {import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' && sandboxCheckout && order.status !== 'verified' && order.status !== 'refunded' && order.status !== 'cancelled' &&
                   <div>
                     <p id="sandbox-checkout-fee-note">The order price above excludes any processing fee. Paystack shows the final total before you confirm. Use a test card only.</p>
                     <button disabled={busy} aria-describedby="sandbox-checkout-fee-note" onClick={() => run(startCheckout)}>Start sandbox checkout</button>
                   </div>}
+                {order.status==='quoted' && !checkoutUrl && <button type="button" disabled={busy} onClick={()=>run(cancelQuote)}>Cancel unstarted quote</button>}
                 {checkoutUrl && <a href={checkoutUrl} rel="noreferrer">Continue to sandbox checkout</a>}
                 {order.status === 'verified' && (
                   <div className="store-receipt">
@@ -315,7 +330,7 @@ export default function StoreAccount({ clientId }) {
                     </div>}
                   </div>
                 )}
-                <button disabled={busy} onClick={() => run(() => loadDelivery())}>Check digital delivery</button>
+                {order.status!=='cancelled' && <button disabled={busy} onClick={() => run(() => loadDelivery())}>Check digital delivery</button>}
                 {delivery && <p role="status">{{
                   revoked: 'Download access revoked.',
                   payment_unverified: 'Payment has not been verified.',
@@ -323,7 +338,7 @@ export default function StoreAccount({ clientId }) {
                   claim_required: 'Payment recorded. Claim the purchase to get download access.',
                   file_pending: 'Payment recorded. The merchant file is not available yet.',
                 }[delivery]}</p>}
-                {order.status !== 'refunded' && <button disabled={busy} onClick={() => run(async () => {
+                {order.status !== 'refunded' && order.status!=='cancelled' && <button disabled={busy} onClick={() => run(async () => {
                   const result=await read('/v1/store/orders/'+encodeURIComponent(order.order_id)+'/fulfill',{method:'POST'})
                   if(result?.order_id!==order.order_id || !['granted','file_pending','revoked'].includes(result.delivery_status)){
                     throw new Error('Purchase delivery could not be verified.')

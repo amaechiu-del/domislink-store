@@ -32,3 +32,13 @@ export function catalogQuoteCountry(catalog, selected, sku) {
   }
   return country
 }
+
+// Never show or pay a quote for a different order, SKU, country or malformed price.
+// A deliberate fresh server quote may differ from the previously viewed listing.
+export function validateOrderQuote(quote,{id,sku,country,listing}) {
+  if(quote?.order_id!==id || quote.sku!==sku || quote.country_code!==country ||
+    !Number.isSafeInteger(quote.amount_minor)||quote.amount_minor<1||!/^[A-Z]{3}$/.test(quote.currency)||
+    !listing||listing.sku!==sku||!Number.isSafeInteger(listing.amount_minor)||listing.amount_minor<1||
+    !/^[A-Z]{3}$/.test(listing.currency)) throw new Error('The order quote could not be verified. Reload the catalog.')
+  return {order:{...quote,status:'quoted'},priceChanged:quote.amount_minor!==listing.amount_minor||quote.currency!==listing.currency}
+}

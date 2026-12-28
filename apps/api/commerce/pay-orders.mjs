@@ -23,16 +23,17 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
   `).bind(orderId, crypto.randomUUID(), buyerSubject, tenantId, sku, countryCode, Number(sandboxCheckout)).run()
 
   const order = await db.prepare(`
-    SELECT order_id, sku, country_code, amount_minor, currency, buyer_subject
+    SELECT order_id, sku, country_code, amount_minor, currency, buyer_subject, cancelled_at
     FROM central_pay_orders
     WHERE tenant_id = ? AND order_id = ?
   `).bind(tenantId, orderId).first()
 
   if (!order) throw new Error('product_unavailable')
-  const { buyer_subject, ...quote } = order
+  const { buyer_subject, cancelled_at, ...quote } = order
   if (buyer_subject !== buyerSubject || order.sku !== sku || order.country_code !== countryCode) {
     throw new Error('order_conflict')
   }
+  if(cancelled_at) throw new Error('order_cancelled')
   return quote
 }
 
@@ -93,6 +94,8 @@ const buyerOrdersQuery = `
         WHEN purchase.refunded_at IS NOT NULL THEN 'refunded'
         WHEN purchase.intent_id IS NOT NULL THEN 'verified'
         WHEN orders.central_intent_id IS NOT NULL THEN 'awaiting_verification'
+        WHEN orders.cancelled_at IS NOT NULL THEN 'cancelled'
+        WHEN EXISTS (SELECT 1 FROM store_sandbox_checkout_sessions AS session WHERE session.tenant_id=orders.tenant_id AND session.order_id=orders.order_id) THEN 'checkout_started'
         ELSE 'quoted'
       END AS status
     FROM central_pay_orders AS orders
@@ -115,4 +118,21 @@ export async function listBuyerOrders(db, { tenantId, buyerSubject }, after) {
   `).bind(tenantId, buyerSubject, after).all()
   const items = results.slice(0, 25)
   return { items, next_cursor: results.length > 25 ? items.at(-1).order_id : null }
+}
+
+// A cancellation is a historical marker, never a deletion or refund. Session
+// admission and cancellation are mutually exclusive atomic D1 predicates.
+export async function cancelUnstartedQuote(db,context) {
+  const {tenantId,buyerSubject,orderId}=context
+  await db.prepare(`UPDATE central_pay_orders AS orders
+    SET cancelled_at=COALESCE(cancelled_at,CURRENT_TIMESTAMP)
+    WHERE tenant_id=?1 AND buyer_subject=?2 AND order_id=?3
+      AND central_intent_id IS NULL AND NOT EXISTS (
+        SELECT 1 FROM store_sandbox_checkout_sessions AS session
+        WHERE session.tenant_id=orders.tenant_id AND session.order_id=orders.order_id
+      )`).bind(tenantId,buyerSubject,orderId).run()
+  const order=await getBuyerOrder(db,context)
+  if(!order) return null
+  if(order.status!=='cancelled') throw new Error('checkout_already_started')
+  return order
 }

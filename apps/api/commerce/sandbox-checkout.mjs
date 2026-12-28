@@ -9,14 +9,25 @@ function authorizationUrl(value) {
   }
 }
 
+// New admission requires the exact original catalog identity, current price
+// and visibility for ALL quotes, not only merchant sandbox publications.
+const quoteStillAvailable = `orders.cancelled_at IS NULL AND EXISTS (
+ SELECT 1 FROM store_catalog AS catalog
+ WHERE catalog.tenant_id=orders.tenant_id AND catalog.sku=orders.sku
+   AND catalog.country_code=orders.country_code AND catalog.product_id=orders.product_id
+   AND catalog.enabled=1 AND catalog.amount_minor=orders.amount_minor AND catalog.currency=orders.currency
+   AND catalog.sandbox_submission_id IS orders.sandbox_submission_id
+   AND catalog.sandbox_merchant_id IS orders.sandbox_merchant_id)`
+
 export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSubject, verifiedEmail }) {
   const order = await db.prepare(`
     SELECT orders.product_id, orders.country_code, orders.idempotency_key,
-      orders.central_intent_id, orders.amount_minor, orders.currency
+      orders.central_intent_id, orders.amount_minor, orders.currency, orders.cancelled_at
     FROM central_pay_orders AS orders
     WHERE orders.tenant_id = ? AND orders.order_id = ? AND orders.buyer_subject = ?
   `).bind(tenantId, orderId, buyerSubject).first()
   if (!order) throw new Error('download_unavailable')
+  if(order.cancelled_at) throw new Error('order_cancelled')
 
   let intentId = order.central_intent_id
   if (!intentId) {
@@ -29,26 +40,14 @@ export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSu
       SELECT orders.tenant_id, orders.order_id, ?
       FROM central_pay_orders AS orders
       WHERE orders.tenant_id = ? AND orders.order_id = ? AND orders.buyer_subject = ?
-        AND (orders.sandbox_submission_id IS NULL OR EXISTS (
-          SELECT 1 FROM store_catalog AS catalog
-          WHERE catalog.tenant_id = orders.tenant_id AND catalog.sku = orders.sku
-            AND catalog.country_code = orders.country_code AND catalog.product_id = orders.product_id
-            AND catalog.sandbox_submission_id = orders.sandbox_submission_id AND catalog.enabled = 1
-            AND (orders.sandbox_merchant_id IS NULL OR catalog.sandbox_merchant_id=orders.sandbox_merchant_id)
-        ))
+        AND ${quoteStillAvailable}
       ON CONFLICT (tenant_id, order_id) DO NOTHING
     `).bind(verifiedEmail, tenantId, orderId, buyerSubject).run()
     const session = await db.prepare(`
       SELECT session.buyer_email FROM store_sandbox_checkout_sessions AS session
       JOIN central_pay_orders AS orders USING (tenant_id,order_id)
       WHERE session.tenant_id = ? AND session.order_id = ? AND orders.buyer_subject = ?
-        AND (orders.sandbox_submission_id IS NULL OR EXISTS (
-          SELECT 1 FROM store_catalog AS catalog
-          WHERE catalog.tenant_id=orders.tenant_id AND catalog.sku=orders.sku
-            AND catalog.country_code=orders.country_code AND catalog.product_id=orders.product_id
-            AND catalog.sandbox_submission_id=orders.sandbox_submission_id AND catalog.enabled=1
-            AND (orders.sandbox_merchant_id IS NULL OR catalog.sandbox_merchant_id=orders.sandbox_merchant_id)
-        ))
+        AND ${quoteStillAvailable}
     `).bind(tenantId, orderId, buyerSubject).first()
     if (!session) throw new Error('checkout_unavailable')
     const result = await pay.checkout({

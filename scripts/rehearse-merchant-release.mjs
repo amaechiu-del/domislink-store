@@ -31,7 +31,8 @@ export const expectedMigrations = [
   "0021_merchant_asset_revisions.sql",
   "0022_store_preferences.sql",
   "0023_buyer_saved_products.sql",
-  "0024_catalog_discovery_metadata.sql"
+  "0024_catalog_discovery_metadata.sql",
+  "0025_order_quote_cancellation.sql"
 ]
 export const expectedTables = [
   "central_pay_orders",

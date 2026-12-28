@@ -11,7 +11,7 @@ import { getMerchantAccess, listCatalogDrafts, merchantIdentifier, saveCatalogDr
 import { recordStockCount } from './merchant-inventory.mjs'
 import { reconcileBuyerPurchase } from './purchase-reconciliation.mjs'
 import { startSandboxCheckout } from './sandbox-checkout.mjs'
-import { createPayOrder, getBuyerOrder, listBuyerOrders, listStoreCatalog, recordVerifiedPurchase } from './pay-orders.mjs'
+import { cancelUnstartedQuote, createPayOrder, getBuyerOrder, listBuyerOrders, listStoreCatalog, recordVerifiedPurchase } from './pay-orders.mjs'
 import { getDeliveryStatus, grantPurchaseEntitlement, listPurchaseDownloads, servePurchaseDownload } from './purchase-downloads.mjs'
 
 function reply(status, headers) {
@@ -62,7 +62,7 @@ async function readStoreJson(request) {
 export function createPurchaseHandler({ db, pay, files, authenticate, sandboxCheckout = false, merchantAssets = false, registry = async()=>({registry:'not_configured'}), communications=async()=>({communications:'not_configured'}) }) {
   return async function handlePurchase(request) {
     const url = new URL(request.url)
-    const route = /^\/v1\/store\/orders\/([^/]+)(?:\/(claim|checkout|download|receipt|delivery|fulfill))?$/.exec(url.pathname)
+    const route = /^\/v1\/store\/orders\/([^/]+)(?:\/(claim|checkout|download|receipt|delivery|fulfill|cancel))?$/.exec(url.pathname)
     const merchant = /^\/v1\/store\/merchants\/([^/]+)\/(drafts|submissions|inventory|dashboard|assets|fulfillment)(?:\/([^/]+))?$/.exec(url.pathname)
     const review = /^\/v1\/store\/catalog-reviews(?:\/([a-f0-9-]{36})(?:\/(pay-match|sandbox-publish|sandbox-pause))?)?$/.exec(url.pathname)
     const assetReview = /^\/v1\/store\/merchant-asset-reviews(?:\/([^/]+)\/([a-f0-9-]{36})(?:\/([1-9][0-9]{0,6}))?)?$/.exec(url.pathname)
@@ -89,7 +89,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     if (action === 'assets' && merchant[3] && !/^[a-f0-9-]{36}$/.test(merchant[3])) return reply(400)
     if (action === 'inventory' && !merchant[3]) return reply(404)
     const allowed = {
-      'saved-products':savedProducts?.[1]?['PUT','DELETE']:['GET'], preferences: ['GET','PUT'], claim: ['POST'], fulfill: ['POST'], checkout: ['POST'], order: ['GET', 'PUT'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
+      'saved-products':savedProducts?.[1]?['PUT','DELETE']:['GET'], preferences: ['GET','PUT'], claim: ['POST'], fulfill: ['POST'], cancel:['POST'], checkout: ['POST'], order: ['GET', 'PUT'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
       submissions: merchant?.[3] ? ['DELETE'] : ['GET', 'POST'],
       assets: merchant?.[3] ? ['PUT'] : ['GET'], 'asset-review': assetReview?.[1] ? ['GET','PUT'] : ['GET'],
       management: management?.[1] ? ['PUT'] : ['GET'], applications: ['GET','POST'], 'application-review': applicationReview?.[1] ? ['PUT'] : ['GET'],
@@ -257,6 +257,11 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         const { sku, country_code } = await readStoreJson(request)
         return json(await createPayOrder(db, { ...context, sku, countryCode: country_code, sandboxCheckout }))
       }
+      if(action==='cancel'){
+        if(request.body!==null||url.search) return reply(400)
+        const cancelled=await cancelUnstartedQuote(db,context)
+        return cancelled?json(cancelled):reply(404)
+      }
       if (action === 'checkout') {
         return json(await startSandboxCheckout(db, pay, { ...context, verifiedEmail: identity.verifiedEmail }))
       }
@@ -306,6 +311,8 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
           return reply(400)
         case 'verified_email_required':
         case 'checkout_price_mismatch':
+        case 'order_cancelled':
+        case 'checkout_already_started':
         case 'checkout_unavailable':
         case 'application_conflict':
         case 'order_conflict':

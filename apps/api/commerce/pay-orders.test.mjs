@@ -36,6 +36,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0022_store_preferences.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0023_buyer_saved_products.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0024_catalog_discovery_metadata.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0025_order_quote_cancellation.sql', import.meta.url), 'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -942,6 +943,9 @@ test('merchant dashboard reports only owned new sandbox orders by currency and r
     await recordVerifiedPurchase(db,{async paymentStatus(){return {payment:{id:'intent-'+orderId,status:'succeeded',amount_minor:quote.amount_minor,currency:quote.currency}}}},identity)
   }
   sql.exec("UPDATE store_verified_purchases SET refunded_at=CURRENT_TIMESTAMP WHERE order_id='sale-refund'")
+  await createPayOrder(db,{...request,orderId:'cancelled-guide',sku:'guide',sandboxCheckout:true})
+  const cancel=createPurchaseHandler({db,authenticate:async()=>request})
+  assert.equal((await cancel(new Request('https://store.example/v1/store/orders/cancelled-guide/cancel',{method:'POST',headers:{Authorization:'Bearer fixture'}}))).status,200)
   const identities={owner:{tenantId:'tenant-a',buyerSubject:'owner-a'},other:{tenantId:'tenant-a',buyerSubject:'owner-b'},foreign:{tenantId:'tenant-b',buyerSubject:'owner-b'}}
   const handler=createPurchaseHandler({db,authenticate:async token=>identities[token]})
   const call=(token,country='NG')=>handler(new Request('https://store.example/v1/store/merchants/merchant-a/dashboard?country='+country,{headers:{Authorization:'Bearer '+token}}))
@@ -950,6 +954,8 @@ test('merchant dashboard reports only owned new sandbox orders by currency and r
   assert.equal(result.drafts,1)
   assert.equal(result.sandbox_listings,1)
   assert.deepEqual(result.sales,[{currency:'NGN',orders:2,verified:1,refunded:1,verified_minor:'1200',refunded_minor:'1200'}])
+  const fulfillment=await handler(new Request('https://store.example/v1/store/merchants/merchant-a/fulfillment?country=NG',{headers:{Authorization:'Bearer owner'}}))
+  assert.deepEqual((await fulfillment.json()).items.map(row=>row.order_id),['sale-a','sale-refund'])
   assert.deepEqual((await (await call('foreign')).json()).sales,[])
   assert.deepEqual((await (await call('owner','US')).json()).sales,[])
   sql.exec("UPDATE store_catalog SET sandbox_merchant_id='merchant-b' WHERE sku='guide'")
@@ -1259,4 +1265,57 @@ test('account configuration readiness does not require payments and does not cla
  assert.equal((await call('/ready/account',env,'POST')).status,405)
  sql.exec('DROP TABLE store_buyer_preferences')
  assert.equal((await call('/ready/account')).status,503)
+})
+
+test('new checkout rejects stale or disabled quotes before any external Pay request',async t=>{
+ const {db,sql}=fixture(t)
+ await createPayOrder(db,request)
+ const context={...request,verifiedEmail:'buyer@example.test'}
+ let calls=0
+ const pay={checkout(){calls++;assert.fail('stale quote must not start Pay')}}
+ for(const changed of ["amount_minor=2600","currency='USD'","enabled=0","product_id='replacement'","sandbox_submission_id='new-submission'"]){
+  sql.exec("UPDATE store_catalog SET amount_minor=2500,currency='NGN',enabled=1,product_id='pay-product-a',sandbox_submission_id=NULL WHERE tenant_id='tenant-a' AND sku='demo'")
+  sql.exec("UPDATE store_catalog SET "+changed+" WHERE tenant_id='tenant-a' AND sku='demo'")
+  await assert.rejects(startSandboxCheckout(db,pay,context),/checkout_unavailable/)
+ }
+ assert.equal(calls,0)
+ assert.equal(sql.prepare('SELECT COUNT(*) count FROM store_sandbox_checkout_sessions').get().count,0)
+})
+
+test('owned unstarted quote cancellation is idempotent, leaves history, and cannot initiate Pay',async t=>{
+ const {db,sql}=fixture(t)
+ await createPayOrder(db,request)
+ const invoke=(buyerSubject,method='POST',path='order-1/cancel',tenantId='tenant-a')=>createPurchaseHandler({db,sandboxCheckout:true,authenticate:async()=>({...request,buyerSubject,tenantId}),
+  pay:{checkout(){assert.fail('cancelled order must not start Pay')}}})(new Request('https://store.example/v1/store/orders'+(path?'/'+path:''),{method,headers:{Authorization:'Bearer fixture'}}))
+ assert.equal((await invoke('other')).status,404)
+ assert.equal((await invoke('buyer-a','POST','order-1/cancel','tenant-b')).status,404)
+ assert.equal((await invoke('buyer-a','GET')).status,405)
+ const first=await invoke('buyer-a')
+ assert.equal(first.status,200)
+ const result=await first.json()
+ assert.equal(result.status,'cancelled')
+ assert.deepEqual(await (await invoke('buyer-a')).json(),result)
+ assert.equal((await invoke('buyer-a','POST','order-1/checkout')).status,409)
+ assert.equal((await (await invoke('buyer-a','GET','')).json()).items[0].status,'cancelled')
+ assert.equal(sql.prepare("SELECT COUNT(*) count FROM central_pay_orders").get().count,1)
+ await assert.rejects(createPayOrder(db,request),/order_cancelled/)
+ assert.equal((await createPayOrder(db,{...request,orderId:'new-quote'})).amount_minor,2500)
+})
+
+test('checkout admission prevents cancellation even if the Pay response is still in flight',async t=>{
+ const {db,sql}=fixture(t)
+ await createPayOrder(db,request)
+ const handler=createPurchaseHandler({db,sandboxCheckout:true,authenticate:async()=>request})
+ const cancel=()=>handler(new Request('https://store.example/v1/store/orders/order-1/cancel',{method:'POST',headers:{Authorization:'Bearer fixture'}}))
+ const pay={
+   async checkout(){
+    assert.equal((await cancel()).status,409)
+    return {intent_id:'fixture-locked',authorization_url:'https://checkout.paystack.com/fixture'}
+   },
+   async paymentStatus(){return {payment:{id:'fixture-locked',amount_minor:2500,currency:'NGN',status:'pending'}}},
+ }
+ assert.equal((await startSandboxCheckout(db,pay,{...request,verifiedEmail:'buyer@example.test'})).status,'redirect_ready')
+ assert.equal((await cancel()).status,409)
+ assert.equal(sql.prepare('SELECT cancelled_at FROM central_pay_orders').get().cancelled_at,null)
+ assert.equal(sql.prepare('SELECT central_intent_id FROM central_pay_orders').get().central_intent_id,'fixture-locked')
 })
