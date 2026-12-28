@@ -1570,3 +1570,10 @@
   .announcement { flex-wrap: wrap; gap: .4rem; }
   .install-store { min-height: 44px; }
 }
+
+/* Public catalog content stays separate from the illustrative storefront. */
+.published-catalog .public-filters {display:flex;flex-wrap:wrap;align-items:end;gap:1rem;margin:1rem 0;}
+.published-catalog .public-filters label {display:flex;flex-direction:column;gap:.35rem;min-width:0;}
+.published-catalog input,.published-catalog select {font:inherit;max-width:100%;padding:.55rem;border:1px solid #647568;background:white;color:#263b2a;}
+.published-catalog .public-product {padding:1.1rem;display:flex;flex-direction:column;gap:.8rem;overflow-wrap:anywhere;}
+.published-catalog .public-product p {white-space:pre-wrap;}

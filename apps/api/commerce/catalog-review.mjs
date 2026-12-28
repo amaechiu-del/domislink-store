@@ -1,6 +1,6 @@
 import { merchantIdentifier } from './merchant-catalog.mjs'
 
-const reviewerAccess = `
+export const reviewerAccess = `
   EXISTS (
     SELECT 1 FROM store_catalog_reviewers AS reviewer
     WHERE reviewer.tenant_id = submission.tenant_id AND reviewer.buyer_subject = ? AND reviewer.active = 1

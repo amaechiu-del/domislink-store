@@ -5,7 +5,7 @@ function send(method, data) {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
 }
 
-function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets }) {
+function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets, publicCatalog }) {
   const [country, setCountry] = useState('NG')
   const [drafts, setDrafts] = useState(null)
   const [editing, setEditing] = useState(null)
@@ -153,6 +153,15 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets })
           <span>{item.title} · {item.withdrawn_at ? 'Withdrawn' : item.decision ?? 'Awaiting review'}</span>
           <span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>
           {item.description && <p>{item.description}</p>}
+          {publicCatalog && !item.withdrawn_at && item.decision!=='rejected' && <div>
+            <p>{item.public_visible===1?'Published publicly':item.public_consent===1?'Public display consent recorded; awaiting independent publication':'Not consented for public display'}</p>
+            <button type="button" disabled={busy} onClick={()=>run(async()=>{
+              const consent=item.public_consent===1?0:1
+              await read(path+'/public-consent/'+encodeURIComponent(item.submission_id),send('PUT',{consent,expected_revision:item.public_revision}))
+              setNotice(consent?'Consent given to publicly display the submitted title, description and price.':'Public display consent withdrawn.')
+              await load('submissions')
+            })}>{item.public_consent===1?'Withdraw public consent':'Allow public display of product details and price'}</button>
+          </div>}
           {merchantAssets && item.decision==='approved' && !item.withdrawn_at &&
             <form onSubmit={event=>{event.preventDefault();run(()=>upload(event,item))}}>
               <label>Private digital file (max 5 MB; load latest files before revising)<input name="asset" type="file" required disabled={busy}/></label>
@@ -417,7 +426,31 @@ function AssetReviewer({busy,run,read,request}) {
   </div>
 }
 
-export default function StoreMerchant({ busy, run, read, request, sandboxCheckout, merchantAssets }) {
+function PublicCatalogReviewer({busy,run,read}){
+ const [page,setPage]=useState(null)
+ async function load(after=''){
+  const next=await read('/v1/store/public-reviews?'+new URLSearchParams({after}))
+  setPage(previous=>after?{...next,items:[...previous.items,...next.items]}:next)
+ }
+ async function change(item){
+  await read('/v1/store/public-reviews/'+encodeURIComponent(item.submission_id),send('PUT',{
+   merchant_id:item.merchant_id,visible:item.public_visible===1?0:1,expected_revision:item.public_revision,
+  }))
+  await load()
+ }
+ return <div><h3>Public product showcase</h3><p>Only independently approved submissions with explicit merchant consent can be published. Publication does not enable sales or payments.</p>
+  <button disabled={busy} onClick={()=>run(()=>load())}>Load publication queue</button>
+  {page&&<ul>{page.items.map(item=><li key={item.submission_id}>
+   <span>{item.title} · {item.country_code} · {item.currency} {item.amount_minor} minor units</span>
+   <span>{storeCategories[item.category]??item.category}</span>{item.description&&<p>{item.description}</p>}
+   <button disabled={busy} onClick={()=>run(()=>change(item))}>{item.public_visible===1?'Remove from public display':'Publish reviewed product'}</button>
+  </li>)}</ul>}
+  {page&&!page.items.length&&<p>No consented, approved products.</p>}
+  {page?.next_cursor&&<button disabled={busy} onClick={()=>run(()=>load(page.next_cursor))}>More publications</button>}
+ </div>
+}
+
+export default function StoreMerchant({ busy, run, read, request, sandboxCheckout, merchantAssets, publicCatalog }) {
   const [access, setAccess] = useState(null)
   const [merchant, setMerchant] = useState('')
   const [ecosystem,setEcosystem]=useState(null)
@@ -440,7 +473,7 @@ export default function StoreMerchant({ busy, run, read, request, sandboxCheckou
         </select></label>
       )}
       {access?.next_cursor && <button disabled={busy} onClick={() => run(() => load(access.next_cursor))}>More merchants</button>}
-      {merchant && <CatalogMerchant key={merchant} merchant={merchant} busy={busy} run={run} read={read} request={request} merchantAssets={merchantAssets} />}
+      {merchant && <CatalogMerchant key={merchant} merchant={merchant} busy={busy} run={run} read={read} request={request} merchantAssets={merchantAssets} publicCatalog={publicCatalog} />}
       {access?.reviewer && <div>
         <h3>Central ecosystem registration</h3>
         <button disabled={busy} onClick={()=>run(async()=>setEcosystem(await read('/v1/store/ecosystem')))}>Check Central Registry</button>
@@ -464,6 +497,7 @@ export default function StoreMerchant({ busy, run, read, request, sandboxCheckou
       {access?.reviewer && <MerchantManagement busy={busy} run={run} read={read} />}
       {access?.reviewer && merchantAssets && <AssetReviewer busy={busy} run={run} read={read} request={request} />}
       {access?.reviewer && <CatalogReviewer busy={busy} run={run} read={read} />}
+      {access?.reviewer && publicCatalog && <PublicCatalogReviewer busy={busy} run={run} read={read} />}
       {access?.reviewer && sandboxCheckout && import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' &&
         <SandboxCatalogReview busy={busy} run={run} read={read} />}
     </section>

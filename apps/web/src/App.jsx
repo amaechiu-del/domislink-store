@@ -1,3 +1,4 @@
+import PublicCatalog from './PublicCatalog.jsx'
 import StoreBrand from './StoreBrand.jsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
@@ -249,7 +250,8 @@ function App() {
       <header className="site-header">
         <StoreBrand href="#top"/>
         <nav className="main-nav" aria-label="Main navigation">
-          <a className="nav-current" href="#shop">Shop</a>
+          <a className="nav-current" href="#published">Published products</a>
+          <a href="#shop">Demo shop</a>
           <a href="#shop" onClick={() => setActiveCategory('Templates')}>Templates</a>
           <a href="#shop" onClick={() => setActiveCategory('E-books')}>E-books</a>
           <a href="#about">Our little story</a>
@@ -289,6 +291,7 @@ function App() {
           <div className="hero-pagination" aria-hidden="true"><span className="pagination-active" /> <span /> <span /></div>
         </section>
 
+        <PublicCatalog/>
         <section className="shop-section" id="shop">
           <div className="section-heading">
             <div>

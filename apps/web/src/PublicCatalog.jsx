@@ -1,0 +1,43 @@
+import {useState} from 'react'
+import {storeCategories} from '../../../shared/store-categories.mjs'
+import {displayMoney} from '../../../shared/store-adoption.mjs'
+import {fetchPublicCatalog} from './public-catalog.js'
+import {normalizeCountry} from './catalog-region.js'
+
+export default function PublicCatalog(){
+ const [country,setCountry]=useState('NG')
+ const [category,setCategory]=useState('')
+ const [search,setSearch]=useState('')
+ const [page,setPage]=useState(null)
+ const [busy,setBusy]=useState(false)
+ const [message,setMessage]=useState('')
+ async function load(after=''){
+  setBusy(true);setMessage('')
+  try{
+   const code=normalizeCountry(country)
+   setPage(await fetchPublicCatalog({country:code,category,q:search.trim(),after},after?page:null))
+  }catch(error){setPage(null);setMessage(error.message)}
+  finally{setBusy(false)}
+ }
+ return <section className="shop-section published-catalog" id="published">
+  <div className="section-heading"><div>
+   <span className="eyebrow section-eyebrow">MERCHANT SHOWCASE</span>
+   <h2>Discover approved products.</h2>
+   <p>Only merchant-authorized, independently reviewed listings appear here. Listed prices are informational; checkout is not available in this showcase.</p>
+  </div></div>
+  <form className="public-filters" onSubmit={event=>{event.preventDefault();load()}}>
+   <label>Country <input required maxLength={2} pattern="[A-Za-z]{2}" value={country} disabled={busy} onChange={event=>{setCountry(event.target.value);setPage(null)}}/></label>
+   <label>Category <select value={category} disabled={busy} onChange={event=>{setCategory(event.target.value);setPage(null)}}><option value="">All categories</option>{Object.entries(storeCategories).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+   <label>Search <input type="search" maxLength={100} value={search} disabled={busy} onChange={event=>{setSearch(event.target.value);setPage(null)}}/></label>
+   <button type="submit" className="add-button" disabled={busy}>{busy?'Loading…':'Browse published products'}</button>
+  </form>
+  <p role="status">{message}</p>
+  {page && (page.items.length?<div className="product-grid">{page.items.map(item=><article key={item.public_id} className="product-card public-product">
+   <div className="product-copy"><span className="product-category">{storeCategories[item.category]}</span><h3>{item.title}</h3></div>
+   {item.description&&<p>{item.description}</p>}
+   <strong>{displayMoney(item)}</strong><span className="product-rating">Published showcase · No checkout</span>
+  </article>)}</div>:<p>No approved products published in this market yet.</p>)}
+  {page?.next_cursor&&<button type="button" disabled={busy} className="add-button" onClick={()=>load(page.next_cursor)}>More products</button>}
+  <p><a href="/account">DomisLink buyer and merchant accounts</a></p>
+ </section>
+}

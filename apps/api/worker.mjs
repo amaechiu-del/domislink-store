@@ -1,3 +1,4 @@
+import {publicCatalogResponse} from './commerce/public-catalog.mjs'
 import { createBuyerEnrollment } from './commerce/buyer-enrollment.mjs'
 import {createCommunicationsPreflight} from './commerce/central-communications.mjs'
 import { createRegistryReader } from './commerce/central-registry.mjs'
@@ -64,6 +65,7 @@ export function createStoreWorker(fetcher = fetch) {
       const path = new URL(request.url).pathname
       if(path==='/ready/account')return storeAccountReadiness(request,env)
       if (path === '/health' || path === '/ready') return storeHealth(request, env)
+      if(path==='/v1/store/public-catalog')return publicCatalogResponse(request,env)
       const db = env.STORE_DB
       if(path==='/v1/store/enrollment') return createBuyerEnrollment({
         db, enabled:env.STORE_BUYER_ENROLLMENT_ENABLED==='true',
@@ -77,7 +79,7 @@ export function createStoreWorker(fetcher = fetch) {
       })
       const { pay, sandboxCheckout } = createPayClient(env, fetcher)
       return createPurchaseHandler({
-        db, pay, files: env.STORE_DOWNLOADS, authenticate, sandboxCheckout, registry: createRegistryReader(env,fetcher), communications:createCommunicationsPreflight(env),
+        db, pay, files: env.STORE_DOWNLOADS, authenticate, sandboxCheckout, publicCatalog:env.STORE_PUBLIC_CATALOG_ENABLED==='true', registry: createRegistryReader(env,fetcher), communications:createCommunicationsPreflight(env),
         merchantAssets: env.STORE_MERCHANT_ASSETS_ENABLED==='true' && typeof env.STORE_DOWNLOADS?.get==='function' && typeof env.STORE_DOWNLOADS?.head==='function' && typeof env.STORE_DOWNLOADS?.put==='function' && typeof env.STORE_DOWNLOADS?.delete==='function',
       })(request)
     },

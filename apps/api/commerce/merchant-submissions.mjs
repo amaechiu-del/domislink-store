@@ -1,6 +1,6 @@
 import { merchantIdentifier } from './merchant-catalog.mjs'
 
-const fields = 'submission_id, sku, country_code, title, amount_minor, currency, category, description, submitted_at, withdrawn_at, decision, reviewed_at'
+const fields = 'submission_id, sku, country_code, title, amount_minor, currency, category, description, submitted_at, withdrawn_at, decision, reviewed_at, public_consent, public_visible, public_revision'
 
 export async function submitDraft(db, identity, merchantId, { sku, country_code }) {
   if (typeof sku !== 'string' || !merchantIdentifier.test(sku) ||

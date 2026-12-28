@@ -92,7 +92,7 @@ export async function verifyStoreSession(token) {
   if (!response.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) throw new Error('Store account service is not connected.')
   const result = await response.json()
   if (result?.authenticated !== true || typeof result.sandbox_checkout !== 'boolean') throw new Error('Store account service is not connected.')
-  return { token, sandboxCheckout: result.sandbox_checkout, ...(result.merchant_assets === true && result.sandbox_checkout ? { merchantAssets: true } : {}) }
+  return { token, sandboxCheckout: result.sandbox_checkout, ...(result.public_catalog===true?{publicCatalog:true}:{}), ...(result.merchant_assets === true && result.sandbox_checkout ? { merchantAssets: true } : {}) }
 }
 
 // Only an explicit click can create the buyer membership. Keep the pending token

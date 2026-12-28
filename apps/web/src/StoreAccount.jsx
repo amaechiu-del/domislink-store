@@ -23,6 +23,7 @@ export default function StoreAccount({ clientId }) {
   const [enrollmentToken,setEnrollmentToken]=useState(null)
   const [sandboxCheckout, setSandboxCheckout] = useState(false)
   const [merchantAssets,setMerchantAssets]=useState(false)
+  const [publicCatalog,setPublicCatalog]=useState(false)
   const [busy, setBusy] = useState(true)
   const [message, setMessage] = useState('')
   const [country, setCountry] = useState('NG')
@@ -62,6 +63,7 @@ export default function StoreAccount({ clientId }) {
           }
         }).catch(()=>{})
         setMerchantAssets(session.merchantAssets === true)
+        setPublicCatalog(session.publicCatalog===true)
       }
     }).catch(error => {
       if (active) setMessage(error.status === 401 ? 'This DomisLink account has no active Store membership.' : 'Sign-in or Store service verification did not complete. Please try again.')
@@ -90,6 +92,7 @@ export default function StoreAccount({ clientId }) {
     setToken(session.token)
     setSandboxCheckout(session.sandboxCheckout)
     setMerchantAssets(session.merchantAssets===true)
+    setPublicCatalog(session.publicCatalog===true)
     setMessage('Store buyer account connected. No new password needed.')
   }
 
@@ -228,6 +231,7 @@ export default function StoreAccount({ clientId }) {
     setDisplayLocale('en')
     setSandboxCheckout(false)
     setMerchantAssets(false)
+    setPublicCatalog(false)
     setReceipt(null)
     setDelivery(null)
     setCatalog(null)
@@ -353,7 +357,7 @@ export default function StoreAccount({ clientId }) {
             )}
           </section>
           <StorePreferences busy={busy} run={run} read={read} onSelection={adoptPreferences}/>
-          <StoreMerchant busy={busy} run={run} read={read} request={(path,options)=>storeRequest(token,path,options)} sandboxCheckout={sandboxCheckout} merchantAssets={merchantAssets} />
+          <StoreMerchant busy={busy} run={run} read={read} request={(path,options)=>storeRequest(token,path,options)} sandboxCheckout={sandboxCheckout} merchantAssets={merchantAssets} publicCatalog={publicCatalog} />
           <section>
             <h2>My downloads</h2>
             <button disabled={busy} onClick={() => run(() => loadPurchases())}>Load downloads</button>
