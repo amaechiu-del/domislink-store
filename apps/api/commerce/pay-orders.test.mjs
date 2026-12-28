@@ -33,6 +33,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0019_merchant_sales_attribution.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0020_private_merchant_assets.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0021_merchant_asset_revisions.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0022_store_preferences.sql', import.meta.url), 'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -1066,4 +1067,35 @@ test('revision migration preserves original approved asset metadata and pending 
   const rows=sql.prepare('SELECT revision,decision,object_key FROM store_merchant_asset_revisions ORDER BY submission_id').all().map(row=>({...row}))
   assert.deepEqual(rows,[{revision:1,decision:'approved',object_key:'private/original'},{revision:1,decision:'pending',object_key:'private/pending'}])
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM store_merchant_assets').get().n,2)
+})
+
+test('shared preference controller persists only active buyer preferences and never changes quote pricing',async t=>{
+  const {db,sql}=fixture(t)
+  sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a','buyer-a',1),('tenant-a','buyer-b',1),('tenant-b','buyer-a',1)")
+  const identities={buyer:request,other:{...request,buyerSubject:'buyer-b'},foreign:{...request,tenantId:'tenant-b'}}
+  const handle=createPurchaseHandler({db,authenticate:async token=>identities[token]})
+  const call=(actor,path='preferences',method='GET',body)=>handle(new Request('https://store.example/v1/store/'+path,{
+    method,headers:{Authorization:'Bearer '+actor,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}))
+  const update=await call('buyer','preferences','PUT',{locale:'fr',currency:'USD'})
+  assert.equal(update.status,200)
+  const {selection,options}=await update.json()
+  assert.equal(selection.locale,'en')
+  assert.equal(selection.preferredLocale,'fr')
+  assert.equal(selection.localeStatus,'saved-preference-fallback')
+  assert.equal(selection.currency,'USD')
+  assert.ok(options.locales.includes('sw'))
+  assert.deepEqual((await (await call('buyer')).json()).selection,selection)
+  for(const actor of ['other','foreign']) assert.equal((await (await call(actor)).json()).selection.currency,'NGN')
+  assert.equal((await call('buyer','preferences','PUT',{tenant_id:'tenant-b'})).status,400)
+  assert.equal((await call('buyer','preferences','PUT',{locale:'fake-unknown'})).status,400)
+  assert.equal((await call('buyer','preferences','PUT',{currency:'NOT-A-CURRENCY'})).status,400)
+  assert.deepEqual((await (await call('buyer','catalog?country=NG&currency=USD')).json()).items,[])
+  assert.equal((await (await call('buyer','catalog?country=NG&currency=NGN')).json()).items[0].amount_minor,2500)
+  assert.equal((await call('buyer','catalog?country=NG&currency=USD&currency=NGN')).status,400)
+  const quote=await createPayOrder(db,request)
+  assert.equal(quote.currency,'NGN')
+  assert.equal(quote.amount_minor,2500)
+  assert.equal((await (await call('buyer','preferences','PUT',{locale:null,currency:null})).json()).selection.currencySource,'app-default')
+  sql.exec("UPDATE store_buyer_memberships SET active=0 WHERE tenant_id='tenant-a' AND buyer_subject='buyer-a'")
+  assert.equal((await call('buyer','preferences','PUT',{locale:'en'})).status,404)
 })

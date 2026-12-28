@@ -1,3 +1,7 @@
+import StoreBrand from './StoreBrand.jsx'
+import './App.css'
+import StorePreferences from './StorePreferences.jsx'
+import {displayMoney} from '../../../shared/store-adoption.mjs'
 import StoreMerchant from './StoreMerchant.jsx'
 import { useEffect, useRef, useState } from 'react'
 import { beginStoreSignIn, finishStoreSignIn, storeRequest, verifyStoreSession } from './store-session'
@@ -18,6 +22,8 @@ export default function StoreAccount({ clientId }) {
   const [busy, setBusy] = useState(true)
   const [message, setMessage] = useState('')
   const [country, setCountry] = useState('NG')
+  const [preferredCurrency,setPreferredCurrency]=useState('')
+  const [displayLocale,setDisplayLocale]=useState('en')
   const [catalog, setCatalog] = useState(null)
   const [search, setSearch] = useState('')
   const [purchases, setPurchases] = useState(null)
@@ -37,6 +43,15 @@ export default function StoreAccount({ clientId }) {
       if (active && session) {
         setToken(session.token)
         setSandboxCheckout(session.sandboxCheckout)
+        // Read saved profile automatically after verified membership; failure
+        // leaves the account usable in English with all existing currencies.
+        storeRequest(session.token,'/v1/store/preferences').then(response=>response.json()).then(value=>{
+          if(active && value?.selection?.locale==='en'){
+            setDisplayLocale(value.selection.locale)
+            setPreferredCurrency(value.selection.currencySource==='user'&&/^[A-Z]{3}$/.test(value.selection.currency)?value.selection.currency:'')
+            setCatalog(null)
+          }
+        }).catch(()=>{})
         setMerchantAssets(session.merchantAssets === true)
       }
     }).catch(error => {
@@ -66,7 +81,7 @@ export default function StoreAccount({ clientId }) {
 
   async function loadCatalog(after = '') {
     const code = normalizeCountry(country)
-    const data = await read('/v1/store/catalog?' + new URLSearchParams({ country: code, after, q: search.trim() }))
+    const data = await read('/v1/store/catalog?' + new URLSearchParams({ country: code, after, q: search.trim(), currency: preferredCurrency }))
     setCatalog(validateCatalogPage(data, code, after ? catalog : null))
   }
 
@@ -156,8 +171,17 @@ export default function StoreAccount({ clientId }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
+  function adoptPreferences(selection){
+    setDisplayLocale(selection.locale)
+    setPreferredCurrency(selection.currencySource==='user'&&/^[A-Z]{3}$/.test(selection.currency)?selection.currency:'')
+    setCatalog(null)
+  }
+  const money=item=>displayMoney(item,displayLocale)
+
   function signOut() {
     setToken(null)
+    setPreferredCurrency('')
+    setDisplayLocale('en')
     setSandboxCheckout(false)
     setMerchantAssets(false)
     setReceipt(null)
@@ -177,7 +201,7 @@ export default function StoreAccount({ clientId }) {
   return (
     <main className="store-account">
       <header>
-        <a href="/">DomisLink Store</a>
+        <StoreBrand/><a href="https://domislink.com/">DomisLink ecosystem</a>
         {token && <button type="button" disabled={busy} onClick={signOut}>Sign out of Store</button>}
       </header>
       <h1>Store account</h1>
@@ -187,6 +211,7 @@ export default function StoreAccount({ clientId }) {
         <>
           <section>
             <h2>Catalog</h2>
+            {preferredCurrency && <p>Showing offers priced in {preferredCurrency}. No currency conversion.</p>}
             <form onSubmit={event => { event.preventDefault(); run(() => loadCatalog()) }}>
               <label>Country code <input value={country} onChange={event => { setCountry(event.target.value); setCatalog(null) }} disabled={busy} maxLength={2} pattern="[A-Za-z]{2}" required /></label>
               <label>Search products <input value={search} onChange={event => { setSearch(event.target.value); setCatalog(null) }} disabled={busy} maxLength={100} placeholder="Name or product code" /></label>
@@ -265,6 +290,7 @@ export default function StoreAccount({ clientId }) {
               </>
             )}
           </section>
+          <StorePreferences busy={busy} run={run} read={read} onSelection={adoptPreferences}/>
           <StoreMerchant busy={busy} run={run} read={read} request={(path,options)=>storeRequest(token,path,options)} sandboxCheckout={sandboxCheckout} merchantAssets={merchantAssets} />
           <section>
             <h2>My downloads</h2>
@@ -282,9 +308,4 @@ export default function StoreAccount({ clientId }) {
       )}
     </main>
   )
-}
-
-function money(item) {
-  const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency: item.currency })
-  return formatter.format(item.amount_minor / 10 ** formatter.resolvedOptions().maximumFractionDigits)
 }

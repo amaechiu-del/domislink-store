@@ -74,14 +74,15 @@ export async function recordVerifiedPurchase(db, sdk, { tenantId, orderId }) {
   return purchase
 }
 
-export async function listStoreCatalog(db, { tenantId, countryCode, after, sandboxCheckout = false, search = '' }) {
+export async function listStoreCatalog(db, { tenantId, countryCode, after, sandboxCheckout = false, search = '', currency = '' }) {
   const { results } = await db.prepare(`
     SELECT sku, amount_minor, currency, title
     FROM store_catalog
     WHERE tenant_id = ? AND country_code = ? AND enabled = 1 AND sku > ? AND (sandbox_submission_id IS NULL OR ? = 1)
+    AND (? = '' OR currency=?)
     AND (? = '' OR instr(lower(sku),lower(?)) > 0 OR instr(lower(COALESCE(title,'')),lower(?)) > 0)
     ORDER BY sku LIMIT 26
-  `).bind(tenantId, countryCode, after, Number(sandboxCheckout), search, search, search).all()
+  `).bind(tenantId, countryCode, after, Number(sandboxCheckout), currency, currency, search, search, search).all()
   const items = results.slice(0, 25).map(({ title, ...item }) => title ? { ...item, title } : item)
   return { country_code: countryCode, items, next_cursor: results.length > 25 ? items.at(-1).sku : null }
 }

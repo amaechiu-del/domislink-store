@@ -1,3 +1,4 @@
+import StoreBrand from './StoreBrand.jsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 
@@ -246,10 +247,7 @@ function App() {
       </div>
 
       <header className="site-header">
-        <a className="wordmark" href="#top" aria-label="Domislink home">
-          <span className="brand-symbol" aria-hidden="true">d</span>
-          domislink<span className="wordmark-period">.</span>
-        </a>
+        <StoreBrand href="#top"/>
         <nav className="main-nav" aria-label="Main navigation">
           <a className="nav-current" href="#shop">Shop</a>
           <a href="#shop" onClick={() => setActiveCategory('Templates')}>Templates</a>
@@ -364,7 +362,7 @@ function App() {
       </main>
 
       <footer className="site-footer">
-        <a className="wordmark footer-wordmark" href="#top"><span className="brand-symbol" aria-hidden="true">d</span>domislink<span className="wordmark-period">.</span></a>
+        <StoreBrand href="#top" footer/>
         <span>DomisLink Webstore · Digital marketplace preview</span>
         <a href="#top">Back to the top ↑</a>
       </footer>

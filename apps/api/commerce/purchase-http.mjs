@@ -1,3 +1,4 @@
+import { preferencesResponse } from './store-preferences.mjs'
 import { merchantDashboard, listMerchantFulfillment } from './merchant-dashboard.mjs'
 import { uploadMerchantAsset,listMerchantAssets,listAssetReviews,inspectMerchantAsset,decideMerchantAsset } from './merchant-assets.mjs'
 import { listManagedMerchants, changeMerchantAccess } from './merchant-access.mjs'
@@ -66,6 +67,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const management = /^\/v1\/store\/merchant-management(?:\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?$/.exec(url.pathname)
     const applications = url.pathname === '/v1/store/merchant-applications'
     const applicationReview = /^\/v1\/store\/merchant-application-reviews(?:\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?$/.exec(url.pathname)
+    const preferences=url.pathname==='/v1/store/preferences'
     const ecosystem=url.pathname==='/v1/store/ecosystem'
     const session = url.pathname === '/v1/store/session'
     const merchantAccess = url.pathname === '/v1/store/merchant-access'
@@ -73,9 +75,9 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const listing = url.pathname === '/v1/store/purchases'
     const history = url.pathname === '/v1/store/orders'
     const catalog = url.pathname === '/v1/store/catalog'
-    if (!ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
+    if (!preferences && !ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
 
-    const action = ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
+    const action = preferences ? 'preferences' : ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
     if ((action==='assets'||assetReview) && (!sandboxCheckout || !merchantAssets)) return reply(404)
     if (assetReview?.[1] && !merchantIdentifier.test(assetReview[1])) return reply(400)
     if ((action === 'checkout' || audit || review?.[2]) && !sandboxCheckout) return reply(404)
@@ -83,7 +85,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     if (action === 'assets' && merchant[3] && !/^[a-f0-9-]{36}$/.test(merchant[3])) return reply(400)
     if (action === 'inventory' && !merchant[3]) return reply(404)
     const allowed = {
-      claim: ['POST'], fulfill: ['POST'], checkout: ['POST'], order: ['GET', 'PUT'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
+      preferences: ['GET','PUT'], claim: ['POST'], fulfill: ['POST'], checkout: ['POST'], order: ['GET', 'PUT'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
       submissions: merchant?.[3] ? ['DELETE'] : ['GET', 'POST'],
       assets: merchant?.[3] ? ['PUT'] : ['GET'], 'asset-review': assetReview?.[1] ? ['GET','PUT'] : ['GET'],
       management: management?.[1] ? ['PUT'] : ['GET'], applications: ['GET','POST'], 'application-review': applicationReview?.[1] ? ['PUT'] : ['GET'],
@@ -95,8 +97,9 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     let after
     let countryCode
     let search = ''
+    let currency=''
     if (merchant && !merchantIdentifier.test(merchant[1])) return reply(400)
-    if (session || ecosystem) {
+    if (session || ecosystem || preferences) {
       if (url.search) return reply(400)
     } else if (assetReview || management || applications || applicationReview || listing || history || catalog || merchant || review || audit || merchantAccess) {
       const cursors = url.searchParams.getAll('after')
@@ -109,6 +112,9 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         if (catalog) {
           const queries = url.searchParams.getAll('q')
           search = (queries[0] ?? '').trim()
+          const currencyFilters=url.searchParams.getAll('currency')
+          currency=currencyFilters[0]??''
+          if(currencyFilters.length>1 || (currency&&!/^[A-Z]{3}$/.test(currency))) return reply(400)
           if (queries.length > 1 || search.length > 100 || /[\u0000-\u001f\u007f]/.test(search)) return reply(400)
         }
       }
@@ -165,6 +171,8 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         const saved = await decideMerchantApplication(db, identity, applicationReview[1], await readStoreJson(request))
         return saved ? json(saved) : reply(404)
       }
+      if(action==='preferences')return json(await preferencesResponse(db,identity,request.headers.get('Accept-Language'),
+        request.method==='PUT'?await readStoreJson(request):undefined))
       if(action==='ecosystem'){
         const access=await getMerchantAccess(db,identity,'')
         return access.reviewer?json(await registry()):reply(404)
@@ -215,7 +223,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       }
       if (action === 'history') return json(await listBuyerOrders(db, context, after))
       if (action === 'list') return json(await listPurchaseDownloads(db, context, after))
-      if (action === 'catalog') return json(await listStoreCatalog(db, { tenantId, countryCode, after, sandboxCheckout, search }))
+      if (action === 'catalog') return json(await listStoreCatalog(db, { tenantId, countryCode, after, sandboxCheckout, search, currency }))
       if (action === 'order') {
         if (request.method === 'GET') {
           const order = await getBuyerOrder(db, context)
