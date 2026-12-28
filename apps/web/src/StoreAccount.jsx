@@ -25,6 +25,7 @@ export default function StoreAccount({ clientId }) {
   const [preferredCurrency,setPreferredCurrency]=useState('')
   const [displayLocale,setDisplayLocale]=useState('en')
   const [catalog, setCatalog] = useState(null)
+  const [saved,setSaved]=useState(null)
   const [search, setSearch] = useState('')
   const [purchases, setPurchases] = useState(null)
   const [history, setHistory] = useState(null)
@@ -85,8 +86,8 @@ export default function StoreAccount({ clientId }) {
     setCatalog(validateCatalogPage(data, code, after ? catalog : null))
   }
 
-  async function quote(sku) {
-    const selectedCountry = catalogQuoteCountry(catalog, country, sku)
+  async function quote(sku,source=catalog) {
+    const selectedCountry = catalogQuoteCountry(source, country, sku)
     setReceipt(null)
     setDelivery(null)
     setCheckoutUrl(null)
@@ -104,6 +105,19 @@ export default function StoreAccount({ clientId }) {
     setOrder({ ...data, status: 'quoted' })
     quoteAttempt.current = null
     setHistory(null)
+  }
+
+  async function loadSaved(after=''){
+    const code=normalizeCountry(country)
+    const page=await read('/v1/store/saved-products?'+new URLSearchParams({country:code,after}))
+    if(page?.country_code!==code||!Array.isArray(page.items)||page.items.length>25)throw new Error('Saved products could not be loaded.')
+    setSaved(previous=>after?{...page,items:[...previous.items,...page.items]}:page)
+  }
+  async function changeSaved(sku,method){
+    const code=normalizeCountry(country)
+    await storeRequest(token,'/v1/store/saved-products/'+encodeURIComponent(sku)+'?'+new URLSearchParams({country:code}),{method})
+    await loadSaved()
+    setMessage(method==='PUT'?'Product saved.':'Product removed.')
   }
 
   async function loadHistory(after = '') {
@@ -187,6 +201,7 @@ export default function StoreAccount({ clientId }) {
     setReceipt(null)
     setDelivery(null)
     setCatalog(null)
+    setSaved(null)
     setPurchases(null)
     setHistory(null)
     setOrder(null)
@@ -213,7 +228,7 @@ export default function StoreAccount({ clientId }) {
             <h2>Catalog</h2>
             {preferredCurrency && <p>Showing offers priced in {preferredCurrency}. No currency conversion.</p>}
             <form onSubmit={event => { event.preventDefault(); run(() => loadCatalog()) }}>
-              <label>Country code <input value={country} onChange={event => { setCountry(event.target.value); setCatalog(null) }} disabled={busy} maxLength={2} pattern="[A-Za-z]{2}" required /></label>
+              <label>Country code <input value={country} onChange={event => { setCountry(event.target.value); setCatalog(null); setSaved(null) }} disabled={busy} maxLength={2} pattern="[A-Za-z]{2}" required /></label>
               <label>Search products <input value={search} onChange={event => { setSearch(event.target.value); setCatalog(null) }} disabled={busy} maxLength={100} placeholder="Name or product code" /></label>
               <button disabled={busy}>Search catalog</button>
             </form>
@@ -221,10 +236,22 @@ export default function StoreAccount({ clientId }) {
               <ul>{catalog.items.map(item => (
                 <li key={item.sku}><span>{item.title ?? item.sku} · {money(item)}</span>
                   <button disabled={busy} onClick={() => run(() => quote(item.sku))}>Get quote</button>
+                  <button disabled={busy} onClick={()=>run(()=>changeSaved(item.sku,'PUT'))}>Save product</button>
                 </li>
               ))}</ul>
             ) : <p>No matching products are available for this country.</p>)}
             {catalog?.next_cursor && <button disabled={busy || country.toUpperCase() !== catalog.country_code} onClick={() => run(() => loadCatalog(catalog.next_cursor))}>More catalog items</button>}
+          </section>
+          <section>
+            <h2>Saved products</h2>
+            <button disabled={busy} onClick={()=>run(()=>loadSaved())}>Load saved products</button>
+            {saved && <ul>{saved.items.map(item=><li key={item.sku}>
+              <span>{item.available===1?(item.title??item.sku)+' · '+money(item):item.sku+' · Currently unavailable'}</span>
+              {item.available===1 && <button disabled={busy} onClick={()=>run(()=>quote(item.sku,saved))}>Get quote</button>}
+              <button disabled={busy} onClick={()=>run(()=>changeSaved(item.sku,'DELETE'))}>Remove</button>
+            </li>)}</ul>}
+            {saved && !saved.items.length && <p>No products saved in this country.</p>}
+            {saved?.next_cursor && <button disabled={busy} onClick={()=>run(()=>loadSaved(saved.next_cursor))}>More saved products</button>}
           </section>
           <section>
             <h2>Orders</h2>

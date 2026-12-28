@@ -26,3 +26,24 @@ jobs:
           VITE_STORE_OIDC_CLIENT_ID: fixture-only
           VITE_STORE_SANDBOX_CHECKOUT: 'true'
       - run: npm audit --audit-level=high
+  preview:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/review/ca-com0001-0030-store' && vars.STORE_PREVIEW_UPLOAD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: domislink-store-review-preview
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npx --yes wrangler@4.170.0 --version
+      - run: node scripts/deploy-store-preview.mjs
+        env:
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}

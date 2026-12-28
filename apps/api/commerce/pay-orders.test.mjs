@@ -34,6 +34,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0020_private_merchant_assets.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0021_merchant_asset_revisions.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0022_store_preferences.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0023_buyer_saved_products.sql', import.meta.url), 'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -1098,4 +1099,43 @@ test('shared preference controller persists only active buyer preferences and ne
   assert.equal((await (await call('buyer','preferences','PUT',{locale:null,currency:null})).json()).selection.currencySource,'app-default')
   sql.exec("UPDATE store_buyer_memberships SET active=0 WHERE tenant_id='tenant-a' AND buyer_subject='buyer-a'")
   assert.equal((await call('buyer','preferences','PUT',{locale:'en'})).status,404)
+})
+
+test('saved products are scoped to buyer, tenant and market and read current availability',async t=>{
+ const {db,sql}=fixture(t)
+ sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a','buyer-a',1),('tenant-a','buyer-b',1),('tenant-b','buyer-a',1)")
+ const identities={buyer:request,other:{...request,buyerSubject:'buyer-b'},foreign:{...request,tenantId:'tenant-b'}}
+ const handle=createPurchaseHandler({db,authenticate:async token=>identities[token]})
+ const call=(actor,path,method='GET')=>handle(new Request('https://store.example/v1/store/saved-products'+path,{method,headers:{Authorization:'Bearer '+actor}}))
+ assert.equal((await call('buyer','/demo?country=NG','PUT')).status,204)
+ assert.equal((await call('buyer','/demo?country=NG','PUT')).status,204)
+ assert.equal((await call('buyer','/disabled?country=NG','PUT')).status,404)
+ assert.equal((await call('buyer','/demo?country=US','PUT')).status,404)
+ const page=await (await call('buyer','?country=NG')).json()
+ assert.equal(page.items[0].amount_minor,2500)
+ assert.equal(page.items[0].available,1)
+ for(const actor of ['other','foreign']) assert.deepEqual((await (await call(actor,'?country=NG')).json()).items,[])
+ assert.equal((await call('other','/demo?country=NG','DELETE')).status,204)
+ assert.equal((await (await call('buyer','?country=NG')).json()).items.length,1)
+ sql.exec("UPDATE store_catalog SET amount_minor=3000 WHERE tenant_id='tenant-a' AND sku='demo'")
+ assert.equal((await (await call('buyer','?country=NG')).json()).items[0].amount_minor,3000)
+ sql.exec("UPDATE store_catalog SET enabled=0 WHERE tenant_id='tenant-a' AND sku='demo'")
+ const unavailable=(await (await call('buyer','?country=NG')).json()).items[0]
+ assert.equal(unavailable.available,0)
+ assert.equal(unavailable.amount_minor,null)
+ assert.equal(unavailable.title,null)
+ assert.equal((await call('buyer','/demo?country=NG','DELETE')).status,204)
+ assert.deepEqual((await (await call('buyer','?country=NG')).json()).items,[])
+})
+test('communications preflight is reviewer restricted',async t=>{
+ const {db,sql}=fixture(t)
+ sql.exec("INSERT INTO store_catalog_reviewers VALUES('tenant-a','reviewer',1)")
+ let calls=0
+ const handler=createPurchaseHandler({db,authenticate:async token=>({tenantId:'tenant-a',buyerSubject:token}),
+  communications:async()=>{calls++;return {communications:'preflight_verified',total:4,eligible:1,unsubscribed:2}}})
+ const call=token=>handler(new Request('https://store.example/v1/store/communications-preflight',{headers:{Authorization:'Bearer '+token}}))
+ assert.equal((await call('buyer')).status,404)
+ assert.equal(calls,0)
+ assert.equal((await call('reviewer')).status,200)
+ assert.equal(calls,1)
 })

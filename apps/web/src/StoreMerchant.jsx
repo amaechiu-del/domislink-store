@@ -402,6 +402,7 @@ export default function StoreMerchant({ busy, run, read, request, sandboxCheckou
   const [access, setAccess] = useState(null)
   const [merchant, setMerchant] = useState('')
   const [ecosystem,setEcosystem]=useState(null)
+  const [communications,setCommunications]=useState(null)
   async function load(after = '') {
     const page = await read('/v1/store/merchant-access?' + new URLSearchParams({ after }))
     setAccess(previous => after ? { ...page, merchants: [...previous.merchants, ...page.merchants] } : page)
@@ -431,6 +432,15 @@ export default function StoreMerchant({ busy, run, read, request, sandboxCheckou
           registration_mismatch:'Registry record does not match Webstore.',
           unavailable:'Central Registry cannot be verified now.',
         }[ecosystem.registry]??'Registration unverified.'}</p>}
+      </div>}
+      {access?.reviewer && <div>
+        <h3>Central Communications</h3>
+        <button disabled={busy} onClick={()=>run(async()=>setCommunications(await read('/v1/store/communications-preflight')))}>Check email consent</button>
+        {communications && <p role="status">{communications.communications==='preflight_verified'
+          ? `Audience: ${communications.total} · Eligible: ${communications.eligible} · Unsubscribed: ${communications.unsubscribed}`
+          : ({not_configured:'Shared Communications binding is not configured.',audience_not_found:'Store audience has not been registered.',
+            unavailable:'Communications consent could not be verified.'}[communications.communications]??'Consent unverified.')}</p>}
+        <p>Consent preflight only. No emails are sent.</p>
       </div>}
       {access?.reviewer && <MerchantManagement busy={busy} run={run} read={read} />}
       {access?.reviewer && merchantAssets && <AssetReviewer busy={busy} run={run} read={read} request={request} />}

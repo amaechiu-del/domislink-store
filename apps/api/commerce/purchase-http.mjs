@@ -1,3 +1,4 @@
+import {listSavedProducts,saveProduct,removeProduct} from './saved-products.mjs'
 import { preferencesResponse } from './store-preferences.mjs'
 import { merchantDashboard, listMerchantFulfillment } from './merchant-dashboard.mjs'
 import { uploadMerchantAsset,listMerchantAssets,listAssetReviews,inspectMerchantAsset,decideMerchantAsset } from './merchant-assets.mjs'
@@ -57,7 +58,7 @@ async function readStoreJson(request) {
 
 // authenticate must verify the bearer token and resolve active tenant membership.
 // Return null for denied access and throw if the identity service is unavailable.
-export function createPurchaseHandler({ db, pay, files, authenticate, sandboxCheckout = false, merchantAssets = false, registry = async()=>({registry:'not_configured'}) }) {
+export function createPurchaseHandler({ db, pay, files, authenticate, sandboxCheckout = false, merchantAssets = false, registry = async()=>({registry:'not_configured'}), communications=async()=>({communications:'not_configured'}) }) {
   return async function handlePurchase(request) {
     const url = new URL(request.url)
     const route = /^\/v1\/store\/orders\/([^/]+)(?:\/(claim|checkout|download|receipt|delivery|fulfill))?$/.exec(url.pathname)
@@ -67,6 +68,8 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const management = /^\/v1\/store\/merchant-management(?:\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?$/.exec(url.pathname)
     const applications = url.pathname === '/v1/store/merchant-applications'
     const applicationReview = /^\/v1\/store\/merchant-application-reviews(?:\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?$/.exec(url.pathname)
+    const savedProducts=/^\/v1\/store\/saved-products(?:\/([^/]+))?$/.exec(url.pathname)
+    const comms=url.pathname==='/v1/store/communications-preflight'
     const preferences=url.pathname==='/v1/store/preferences'
     const ecosystem=url.pathname==='/v1/store/ecosystem'
     const session = url.pathname === '/v1/store/session'
@@ -75,9 +78,9 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const listing = url.pathname === '/v1/store/purchases'
     const history = url.pathname === '/v1/store/orders'
     const catalog = url.pathname === '/v1/store/catalog'
-    if (!preferences && !ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
+    if (!savedProducts && !comms && !preferences && !ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
 
-    const action = preferences ? 'preferences' : ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
+    const action = savedProducts?'saved-products':comms?'comms':preferences ? 'preferences' : ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
     if ((action==='assets'||assetReview) && (!sandboxCheckout || !merchantAssets)) return reply(404)
     if (assetReview?.[1] && !merchantIdentifier.test(assetReview[1])) return reply(400)
     if ((action === 'checkout' || audit || review?.[2]) && !sandboxCheckout) return reply(404)
@@ -85,7 +88,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     if (action === 'assets' && merchant[3] && !/^[a-f0-9-]{36}$/.test(merchant[3])) return reply(400)
     if (action === 'inventory' && !merchant[3]) return reply(404)
     const allowed = {
-      preferences: ['GET','PUT'], claim: ['POST'], fulfill: ['POST'], checkout: ['POST'], order: ['GET', 'PUT'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
+      'saved-products':savedProducts?.[1]?['PUT','DELETE']:['GET'], preferences: ['GET','PUT'], claim: ['POST'], fulfill: ['POST'], checkout: ['POST'], order: ['GET', 'PUT'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
       submissions: merchant?.[3] ? ['DELETE'] : ['GET', 'POST'],
       assets: merchant?.[3] ? ['PUT'] : ['GET'], 'asset-review': assetReview?.[1] ? ['GET','PUT'] : ['GET'],
       management: management?.[1] ? ['PUT'] : ['GET'], applications: ['GET','POST'], 'application-review': applicationReview?.[1] ? ['PUT'] : ['GET'],
@@ -99,13 +102,13 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     let search = ''
     let currency=''
     if (merchant && !merchantIdentifier.test(merchant[1])) return reply(400)
-    if (session || ecosystem || preferences) {
+    if (session || ecosystem || preferences || comms) {
       if (url.search) return reply(400)
-    } else if (assetReview || management || applications || applicationReview || listing || history || catalog || merchant || review || audit || merchantAccess) {
+    } else if (savedProducts || assetReview || management || applications || applicationReview || listing || history || catalog || merchant || review || audit || merchantAccess) {
       const cursors = url.searchParams.getAll('after')
       after = cursors[0] ?? ''
       if (cursors.length > 1 || after.length > 128 || after.trim() !== after) return reply(400)
-      if (catalog || (merchant && request.method === 'GET')) {
+      if (savedProducts || catalog || (merchant && request.method === 'GET')) {
         const countries = url.searchParams.getAll('country')
         if (countries.length !== 1 || !/^[A-Z]{2}$/.test(countries[0])) return reply(400)
         countryCode = countries[0]
@@ -170,6 +173,20 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         if (request.method === 'GET') return json(await listMerchantReviewQueue(db, identity, after))
         const saved = await decideMerchantApplication(db, identity, applicationReview[1], await readStoreJson(request))
         return saved ? json(saved) : reply(404)
+      }
+      if(action==='saved-products'){
+        if(!savedProducts[1])return json(await listSavedProducts(db,identity,countryCode,after,sandboxCheckout))
+        const sku=savedProducts[1]
+        if(!merchantIdentifier.test(sku))return reply(400)
+        if(request.method==='DELETE'){
+          await removeProduct(db,identity,countryCode,sku)
+          return reply(204)
+        }
+        return await saveProduct(db,identity,countryCode,sku,sandboxCheckout)?reply(204):reply(404)
+      }
+      if(action==='comms'){
+        const access=await getMerchantAccess(db,identity,'')
+        return access.reviewer?json(await communications()):reply(404)
       }
       if(action==='preferences')return json(await preferencesResponse(db,identity,request.headers.get('Accept-Language'),
         request.method==='PUT'?await readStoreJson(request):undefined))

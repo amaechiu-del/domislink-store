@@ -29,7 +29,8 @@ export const expectedMigrations = [
   "0019_merchant_sales_attribution.sql",
   "0020_private_merchant_assets.sql",
   "0021_merchant_asset_revisions.sql",
-  "0022_store_preferences.sql"
+  "0022_store_preferences.sql",
+  "0023_buyer_saved_products.sql"
 ]
 export const expectedTables = [
   "central_pay_orders",
@@ -52,6 +53,7 @@ export const expectedTables = [
   "store_refund_sweep_state",
   "store_sandbox_catalog_audit",
   "store_sandbox_checkout_sessions",
+  "store_saved_products",
   "store_verified_purchases"
 ]
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')

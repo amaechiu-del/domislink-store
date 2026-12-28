@@ -13,6 +13,10 @@ export function createStagingConfig(input, apiDir) {
     tenantId, oidcClientId, payClientId } = input ?? {}
   const sandboxCheckout = input?.enableSandboxCheckout === true
   const registryEnabled=input?.enableRegistry===true
+  const communicationsEnabled=input?.enableCommunications===true
+  if(communicationsEnabled && (!stagingName(input.communicationsService)||
+    [workerName,payService,input.registryService].includes(input.communicationsService)||
+    !identifier(input.communicationsAudience)))throw new Error('Supply existing isolated Communications binding and audience')
   if(input?.enableMerchantAssets===true&&!sandboxCheckout) throw new Error('Merchant asset upload requires isolated sandbox checkout')
   if(registryEnabled && (!stagingName(input.registryService) || input.registryService===workerName || (sandboxCheckout && input.registryService===payService) ||
     !identifier(input.registryClientId) || !/^[a-z][a-z0-9-]{1,63}$/.test(input.registryServiceId??'')))
@@ -46,6 +50,7 @@ export function createStagingConfig(input, apiDir) {
       ...(sandboxCheckout ? { PAY_CLIENT_ID: payClientId } : {}),
       STORE_CHECKOUT_MODE: sandboxCheckout ? 'sandbox' : 'disabled',
       STORE_REFUND_SWEEP_ENABLED: 'false',
+      ...(communicationsEnabled?{STORE_COMMUNICATIONS_ENABLED:'true',STORE_COMMUNICATIONS_AUDIENCE:input.communicationsAudience}:{}),
       ...(registryEnabled?{STORE_REGISTRY_ENABLED:'true',REGISTRY_CLIENT_ID:input.registryClientId,REGISTRY_SERVICE_ID:input.registryServiceId}:{}),
       ...(sandboxCheckout && input.enableMerchantAssets===true?{STORE_MERCHANT_ASSETS_ENABLED:'true'}:{}),
     },
@@ -57,7 +62,8 @@ export function createStagingConfig(input, apiDir) {
     }],
     r2_buckets: [{ binding: 'STORE_DOWNLOADS', bucket_name: bucketName }],
     services: [...(sandboxCheckout ? [{ binding: 'PAY_SANDBOX', service: payService }] : []),
-      ...(registryEnabled?[{binding:'REGISTRY',service:input.registryService}]:[])],
+      ...(registryEnabled?[{binding:'REGISTRY',service:input.registryService}]:[]),
+      ...(communicationsEnabled?[{binding:'COMMUNICATIONS',service:input.communicationsService}]:[])],
   }
 }
 
