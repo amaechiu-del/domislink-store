@@ -19,3 +19,22 @@ export async function storeHealth(request, env) {
   }
   return Response.json({ status: ready ? 'ready' : 'unavailable' }, { status: ready ? 200 : 503, headers })
 }
+
+// Configuration/schema readiness only, not proof of successful hosted sign-in.
+// Do not report checkout or file readiness from this endpoint.
+export async function storeAccountReadiness(request,env) {
+  const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}
+  if(request.method!=='GET')return new Response(null,{status:405,headers:{...headers,Allow:'GET'}})
+  let ready=false
+  if(env.STORE_TENANT_ID && env.STORE_OIDC_CLIENT_ID){
+    try{
+      for(const statement of [
+        'SELECT tenant_id,buyer_subject,active FROM store_buyer_memberships LIMIT 1',
+        'SELECT category,description FROM store_catalog LIMIT 1',
+        'SELECT locale,currency FROM store_buyer_preferences LIMIT 1',
+      ]) await env.STORE_DB.prepare(statement).first()
+      ready=true
+    }catch{/* fail closed without exposing SQL or binding details */}
+  }
+  return Response.json({status:ready?'ready':'unavailable',scope:'account_configuration'},{headers,status:ready?200:503})
+}

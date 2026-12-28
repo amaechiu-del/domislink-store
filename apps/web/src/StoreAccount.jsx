@@ -5,7 +5,7 @@ import StorePreferences from './StorePreferences.jsx'
 import {displayMoney} from '../../../shared/store-adoption.mjs'
 import StoreMerchant from './StoreMerchant.jsx'
 import { useEffect, useRef, useState } from 'react'
-import { beginStoreSignIn, finishStoreSignIn, storeRequest, verifyStoreSession } from './store-session'
+import { beginStoreSignIn, finishStoreSignIn, storeRequest, prepareStoreSession, enrollStoreBuyer } from './store-session'
 import './StoreAccount.css'
 import { normalizeCountry, validateCatalogPage, catalogQuoteCountry } from './catalog-region.js'
 
@@ -18,6 +18,7 @@ const orderStates = {
 
 export default function StoreAccount({ clientId }) {
   const [token, setToken] = useState(null)
+  const [enrollmentToken,setEnrollmentToken]=useState(null)
   const [sandboxCheckout, setSandboxCheckout] = useState(false)
   const [merchantAssets,setMerchantAssets]=useState(false)
   const [busy, setBusy] = useState(true)
@@ -41,9 +42,12 @@ export default function StoreAccount({ clientId }) {
 
   useEffect(() => {
     let active = true
-    exchange.current ??= finishStoreSignIn(clientId).then(access => access ? verifyStoreSession(access) : null)
+    exchange.current ??= finishStoreSignIn(clientId).then(access => access ? prepareStoreSession(access) : null)
     exchange.current.then(session => {
-      if (active && session) {
+      if (active && session?.enrollmentToken) {
+        setEnrollmentToken(session.enrollmentToken)
+        setMessage('DomisLink sign-in verified. Join the Store to continue.')
+      } else if (active && session) {
         setToken(session.token)
         setSandboxCheckout(session.sandboxCheckout)
         // Read saved profile automatically after verified membership; failure
@@ -76,6 +80,15 @@ export default function StoreAccount({ clientId }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function joinStore(){
+    const session=await enrollStoreBuyer(enrollmentToken)
+    setEnrollmentToken(null)
+    setToken(session.token)
+    setSandboxCheckout(session.sandboxCheckout)
+    setMerchantAssets(session.merchantAssets===true)
+    setMessage('Store buyer account connected. No new password needed.')
   }
 
   async function read(path, options) {
@@ -196,6 +209,7 @@ export default function StoreAccount({ clientId }) {
 
   function signOut() {
     setToken(null)
+    setEnrollmentToken(null)
     setPreferredCurrency('')
     setDisplayLocale('en')
     setSandboxCheckout(false)
@@ -223,7 +237,8 @@ export default function StoreAccount({ clientId }) {
       </header>
       <h1>Store account</h1>
       <p role="status">{busy ? 'Working…' : message}</p>
-      {!token && <button type="button" disabled={busy} onClick={() => run(() => beginStoreSignIn(clientId))}>Sign in with DomisLink</button>}
+      {enrollmentToken && <section><h2>Join Webstore</h2><p>Connect your verified DomisLink account as a buyer. This does not create a merchant account or authorize payments.</p><button type="button" disabled={busy} onClick={()=>run(joinStore)}>Join Store</button><button type="button" disabled={busy} onClick={signOut}>Cancel</button></section>}
+      {!token && !enrollmentToken && <button type="button" disabled={busy} onClick={() => run(() => beginStoreSignIn(clientId))}>Sign in with DomisLink</button>}
       {token && (
         <>
           <section>

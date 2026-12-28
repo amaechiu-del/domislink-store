@@ -54,3 +54,13 @@ test('staging inventory does not bind Pay unless sandbox checkout is explicitly 
   assert.equal(sandbox.vars.STORE_CHECKOUT_MODE, 'sandbox')
   assert.deepEqual(sandbox.services, [{ binding: 'PAY_SANDBOX', service: 'pay-staging' }])
 })
+
+test('buyer enrollment is disabled by default and enabled only by explicit staging configuration',()=>{
+ const base={accountId:'a'.repeat(32),workerName:'store-staging',databaseName:'db-staging',
+  databaseId:'00000000-0000-4000-8000-000000000001',bucketName:'files-staging',tenantId:'store-tenant',oidcClientId:'store-client',includeBuyerAssets:true}
+ assert.equal(createStagingConfig(base,'/checkout/apps/api').vars.STORE_BUYER_ENROLLMENT_ENABLED,'false')
+ const cfg=createStagingConfig({...base,enableBuyerEnrollment:true},'/checkout/apps/api')
+ assert.equal(cfg.vars.STORE_BUYER_ENROLLMENT_ENABLED,'true')
+ assert.equal(cfg.vars.STORE_CHECKOUT_MODE,'disabled')
+ assert.ok(cfg.assets.run_worker_first.includes('/ready/account'))
+})

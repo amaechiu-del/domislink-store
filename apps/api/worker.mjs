@@ -1,7 +1,8 @@
+import { createBuyerEnrollment } from './commerce/buyer-enrollment.mjs'
 import {createCommunicationsPreflight} from './commerce/central-communications.mjs'
 import { createRegistryReader } from './commerce/central-registry.mjs'
-import { storeHealth } from './commerce/store-health.mjs'
-import { createStoreAuthentication, ssoOrigin } from './commerce/central-sso.mjs'
+import { storeHealth, storeAccountReadiness } from './commerce/store-health.mjs'
+import { createStoreAuthentication, createStoreIdentityVerifier, ssoOrigin } from './commerce/central-sso.mjs'
 import { sweepStoreRefunds } from './commerce/purchase-reconciliation.mjs'
 import { createPurchaseHandler } from './commerce/purchase-http.mjs'
 
@@ -61,8 +62,13 @@ export function createStoreWorker(fetcher = fetch) {
   return {
     async fetch(request, env) {
       const path = new URL(request.url).pathname
+      if(path==='/ready/account')return storeAccountReadiness(request,env)
       if (path === '/health' || path === '/ready') return storeHealth(request, env)
       const db = env.STORE_DB
+      if(path==='/v1/store/enrollment') return createBuyerEnrollment({
+        db, enabled:env.STORE_BUYER_ENROLLMENT_ENABLED==='true',
+        verifyIdentity:createStoreIdentityVerifier({clientId:env.STORE_OIDC_CLIENT_ID,tenantId:env.STORE_TENANT_ID,fetcher}),
+      })(request)
       const authenticate = createStoreAuthentication({
         db,
         clientId: env.STORE_OIDC_CLIENT_ID,

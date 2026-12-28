@@ -67,3 +67,22 @@ test('session verification rejects HTML fallback, unknown session, and inactive 
   assert.deepEqual(await verifyStoreSession('valid-token'),{token:'valid-token',sandboxCheckout:false})
   await assert.rejects(storeRequest('valid-token','https://evil.example/v1/store/session'))
 })
+
+test('global-account enrollment requires explicit confirmation and re-verifies membership',async t=>{
+ setup(t)
+ const {prepareStoreSession,enrollStoreBuyer}=await import('../apps/web/src/store-session.js')
+ let joined=false
+ let writes=0
+ globalThis.fetch=async(url,options)=>{
+  if(url.pathname==='/v1/store/session')return joined?Response.json({authenticated:true,sandbox_checkout:false}):new Response(null,{status:401})
+  assert.equal(url.pathname,'/v1/store/enrollment')
+  assert.equal(options.headers.get('authorization'),'Bearer valid-token')
+  if(options.method==='POST'){writes++;joined=true;return new Response(null,{status:204})}
+  return Response.json({eligible:true,member:false})
+ }
+ assert.deepEqual(await prepareStoreSession('valid-token'),{enrollmentToken:'valid-token'})
+ assert.equal(writes,0)
+ assert.deepEqual(await enrollStoreBuyer('valid-token'),{token:'valid-token',sandboxCheckout:false})
+ assert.equal(writes,1)
+ assert.deepEqual(await prepareStoreSession('valid-token'),{token:'valid-token',sandboxCheckout:false})
+})

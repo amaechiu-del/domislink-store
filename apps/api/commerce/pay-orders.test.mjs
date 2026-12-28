@@ -55,6 +55,7 @@ function fixture(t) {
     prepare(query) {
       const statement = sql.prepare(query)
       return {
+        async first() { return statement.get() ?? null },
         bind(...args) {
           return {
             async run() { return statement.run(...args) },
@@ -1204,4 +1205,58 @@ test('discovery category pagination is stable, region-specific and currency-spec
  const old=sql.prepare("SELECT category,description FROM store_catalog WHERE tenant_id='tenant-a' AND sku='demo'").get()
  assert.equal(old.category,'uncategorized')
  assert.equal(old.description,'')
+})
+
+test('global signup enrolls only a verified Central SSO subject with explicit opt-in, never reactivates or grants roles',async t=>{
+ const {db,sql}=fixture(t)
+ sql.exec("INSERT INTO store_buyer_memberships VALUES('tenant-a','suspended',0),('tenant-b','new',1); INSERT INTO store_catalog_reviewers VALUES('tenant-a','orphan-reviewer',1); INSERT INTO store_merchant_owners VALUES('tenant-a','orphan-merchant','orphan-owner',1)")
+ let userInfoCalls=0
+ const worker=createStoreWorker(async(url,options)=>{
+  assert.equal(url,'https://sso.domislink.com/oauth/userinfo')
+  userInfoCalls++
+  const sub=options.headers.Authorization.slice(7)
+  if(sub==='expired')return new Response(null,{status:401})
+  if(sub==='down')return new Response(null,{status:503})
+  return Response.json({sub,aud:sub==='wrong-audience'?'other':'store-client',email:sub==='bad-email'?{}:'test@example.test',email_verified:sub!=='unverified'})
+ })
+ const env={STORE_DB:db,STORE_OIDC_CLIENT_ID:'store-client',STORE_TENANT_ID:'tenant-a',STORE_CHECKOUT_MODE:'disabled'}
+ const call=(sub,path='enrollment',method='GET',enabled=true,body)=>worker.fetch(new Request('https://store.example/v1/store/'+path,{method,headers:sub?{Authorization:'Bearer '+sub}:{},body}),{...env,STORE_BUYER_ENROLLMENT_ENABLED:String(enabled)})
+ assert.equal((await call('new','enrollment','GET',false)).status,404)
+ assert.equal(userInfoCalls,0)
+ assert.equal((await call(null)).status,401)
+ for(const sub of ['expired','wrong-audience'])assert.equal((await call(sub)).status,401)
+ for(const sub of ['unverified','bad-email','suspended','orphan-reviewer','orphan-owner']){
+  assert.equal((await call(sub)).status,403)
+  assert.equal((await call(sub,'enrollment','POST')).status,403)
+ }
+ assert.equal((await call('down')).status,503)
+ assert.equal((await call('new','enrollment?tenant=tenant-b','POST')).status,400)
+ assert.equal((await call('new','enrollment','POST',true,'{"role":"reviewer"}')).status,400)
+ assert.equal((await call('new','session')).status,401)
+ const eligibility=await call('new')
+ assert.deepEqual(await eligibility.json(),{eligible:true,member:false})
+ assert.equal(eligibility.headers.get('Cache-Control'),'private, no-store')
+ assert.equal(sql.prepare("SELECT COUNT(*) count FROM store_buyer_memberships WHERE tenant_id='tenant-a'").get().count,1)
+ const results=await Promise.all([call('new','enrollment','POST'),call('new','enrollment','POST')])
+ assert.ok(results.every(r=>r.status===204))
+ assert.equal(sql.prepare("SELECT COUNT(*) count FROM store_buyer_memberships WHERE tenant_id='tenant-a' AND buyer_subject='new'").get().count,1)
+ assert.equal((await call('new','session')).status,200)
+ assert.deepEqual(await (await call('new','merchant-access')).json(),{merchants:[],reviewer:false,next_cursor:null})
+ sql.exec("UPDATE store_buyer_memberships SET active=0 WHERE tenant_id='tenant-a' AND buyer_subject='new'")
+ assert.equal((await call('new','enrollment','POST')).status,403)
+ assert.equal((await call('new','session')).status,401)
+ assert.equal(sql.prepare("SELECT active FROM store_buyer_memberships WHERE tenant_id='tenant-b' AND buyer_subject='new'").get().active,1)
+})
+
+test('account configuration readiness does not require payments and does not claim live sign-in',async t=>{
+ const {db,sql}=fixture(t)
+ const worker=createStoreWorker(async()=>{throw new Error('No outbound request')})
+ const env={STORE_DB:db,STORE_TENANT_ID:'tenant-a',STORE_OIDC_CLIENT_ID:'store-client',STORE_CHECKOUT_MODE:'disabled'}
+ const call=(path,bindings=env,method='GET')=>worker.fetch(new Request('https://store.example'+path,{method}),bindings)
+ assert.equal((await call('/ready')).status,503)
+ assert.deepEqual(await (await call('/ready/account')).json(),{status:'ready',scope:'account_configuration'})
+ assert.equal((await call('/ready/account',{...env,STORE_OIDC_CLIENT_ID:''})).status,503)
+ assert.equal((await call('/ready/account',env,'POST')).status,405)
+ sql.exec('DROP TABLE store_buyer_preferences')
+ assert.equal((await call('/ready/account')).status,503)
 })

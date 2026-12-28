@@ -94,3 +94,25 @@ export async function verifyStoreSession(token) {
   if (result?.authenticated !== true || typeof result.sandbox_checkout !== 'boolean') throw new Error('Store account service is not connected.')
   return { token, sandboxCheckout: result.sandbox_checkout, ...(result.merchant_assets === true && result.sandbox_checkout ? { merchantAssets: true } : {}) }
 }
+
+// Only an explicit click can create the buyer membership. Keep the pending token
+// in memory, not localStorage or the service worker, until the join is confirmed.
+export async function prepareStoreSession(token) {
+  try { return await verifyStoreSession(token) }
+  catch (error) {
+    if(error.status!==401) throw error
+    try {
+      const response=await storeRequest(token,'/v1/store/enrollment')
+      if(!response.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) throw error
+      const state=await response.json()
+      if(state?.eligible===true && state.member===false) return {enrollmentToken:token}
+    } catch { throw error }
+    throw error
+  }
+}
+
+export async function enrollStoreBuyer(token) {
+  const response=await storeRequest(token,'/v1/store/enrollment',{method:'POST'})
+  if(response.status!==204) throw new Error('Store enrollment could not be verified.')
+  return verifyStoreSession(token)
+}

@@ -26,3 +26,8 @@ Review branch now includes 21 local migration files, merchant onboarding/access,
 - Buyer catalog filters by category, country, currency and literal title/description search. Saved items display current approved metadata; unavailable items hide it.
 - Local schema migration 0024 is additive. Existing items retain their identifiers, amounts, visibility and grants. Apply only to the approved staging target after checking its ledger; no remote migration was run here.
 - No change to payment flags, central service permissions, production deployment or hosted SSO acceptance. The guarded Pages preview job still requires a configured Pages token and explicit preview-enable repository variable.
+
+### December 28: global account onboarding and independent account readiness
+- Existing Central SSO authorization-code/PKCE login remains the only identity path. Under explicit staging configuration `enableBuyerEnrollment: true`, a verified subject with a verified email and no existing membership may opt in with Join Store. No password or local identity is created; no merchant or reviewer privilege is granted. Inactive memberships and orphaned privilege records cannot be activated through enrollment.
+- The new `/ready/account` reports account configuration/schema only, not live SSO acceptance. Full `/ready` remains subject to commerce readiness checks. This enables incremental account testing without requiring Pay or R2 availability.
+- Enrollment uses the existing membership table, requiring no additional migration. The flag remains off by default. Hosted SSO audience, callback and tenant ownership still require acceptance on the existing staging Worker.
