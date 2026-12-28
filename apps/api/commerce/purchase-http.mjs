@@ -58,14 +58,15 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const route = /^\/v1\/store\/orders\/([^/]+)(?:\/(claim|checkout|download|receipt))?$/.exec(url.pathname)
     const merchant = /^\/v1\/store\/merchants\/([^/]+)\/(drafts|submissions|inventory)(?:\/([^/]+))?$/.exec(url.pathname)
     const review = /^\/v1\/store\/catalog-reviews(?:\/([a-f0-9-]{36})(?:\/(pay-match|sandbox-publish|sandbox-pause))?)?$/.exec(url.pathname)
+    const session = url.pathname === '/v1/store/session'
     const merchantAccess = url.pathname === '/v1/store/merchant-access'
     const audit = url.pathname === '/v1/store/sandbox-catalog-audit'
     const listing = url.pathname === '/v1/store/purchases'
     const history = url.pathname === '/v1/store/orders'
     const catalog = url.pathname === '/v1/store/catalog'
-    if (!route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
+    if (!session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
 
-    const action = merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
+    const action = session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
     if ((action === 'checkout' || audit || review?.[2]) && !sandboxCheckout) return reply(404)
     if (merchant?.[3] && (!['submissions','inventory'].includes(action) || !merchantIdentifier.test(merchant[3]))) return reply(404)
     if (action === 'inventory' && !merchant[3]) return reply(404)
@@ -80,7 +81,9 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     let after
     let countryCode
     if (merchant && !merchantIdentifier.test(merchant[1])) return reply(400)
-    if (listing || history || catalog || merchant || review || audit || merchantAccess) {
+    if (session) {
+      if (url.search) return reply(400)
+    } else if (listing || history || catalog || merchant || review || audit || merchantAccess) {
       const cursors = url.searchParams.getAll('after')
       after = cursors[0] ?? ''
       if (cursors.length > 1 || after.length > 128 || after.trim() !== after) return reply(400)
@@ -109,6 +112,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       const { tenantId, buyerSubject } = identity
       const context = { tenantId, buyerSubject, orderId }
 
+      if (action === 'session') return json({ authenticated: true, sandbox_checkout: sandboxCheckout === true })
       if (action === 'merchant-access') return json(await getMerchantAccess(db, identity, after))
       if (action === 'audit') {
         if (after && (!/^\d+$/.test(after) || !Number.isSafeInteger(Number(after)))) return reply(400)

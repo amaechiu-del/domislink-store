@@ -1,6 +1,6 @@
 import StoreMerchant from './StoreMerchant.jsx'
 import { useEffect, useRef, useState } from 'react'
-import { beginStoreSignIn, finishStoreSignIn, storeRequest } from './store-session'
+import { beginStoreSignIn, finishStoreSignIn, storeRequest, verifyStoreSession } from './store-session'
 import './StoreAccount.css'
 import { normalizeCountry, validateCatalogPage, catalogQuoteCountry } from './catalog-region.js'
 
@@ -13,6 +13,7 @@ const orderStates = {
 
 export default function StoreAccount({ clientId }) {
   const [token, setToken] = useState(null)
+  const [sandboxCheckout, setSandboxCheckout] = useState(false)
   const [busy, setBusy] = useState(true)
   const [message, setMessage] = useState('')
   const [country, setCountry] = useState('NG')
@@ -28,11 +29,14 @@ export default function StoreAccount({ clientId }) {
 
   useEffect(() => {
     let active = true
-    exchange.current ??= finishStoreSignIn(clientId)
-    exchange.current.then(access => {
-      if (active) setToken(access)
-    }).catch(() => {
-      if (active) setMessage('Sign-in did not complete. Please start again.')
+    exchange.current ??= finishStoreSignIn(clientId).then(access => access ? verifyStoreSession(access) : null)
+    exchange.current.then(session => {
+      if (active && session) {
+        setToken(session.token)
+        setSandboxCheckout(session.sandboxCheckout)
+      }
+    }).catch(error => {
+      if (active) setMessage(error.status === 401 ? 'This DomisLink account has no active Store membership.' : 'Sign-in or Store service verification did not complete. Please try again.')
     }).finally(() => {
       if (active) setBusy(false)
     })
@@ -45,6 +49,7 @@ export default function StoreAccount({ clientId }) {
     try {
       await action()
     } catch (error) {
+      if (error.status === 401) signOut()
       setMessage(error.message || 'The Store could not complete this request.')
     } finally {
       setBusy(false)
@@ -138,6 +143,7 @@ export default function StoreAccount({ clientId }) {
 
   function signOut() {
     setToken(null)
+    setSandboxCheckout(false)
     setReceipt(null)
     setCatalog(null)
     setPurchases(null)
@@ -197,7 +203,7 @@ export default function StoreAccount({ clientId }) {
               <>
                 <p>{order.sku} · {money(order)} · {orderStates[order.status]}</p>
                 <p>Order ID <code>{order.order_id}</code></p>
-                {import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' && order.status !== 'verified' && order.status !== 'refunded' &&
+                {import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' && sandboxCheckout && order.status !== 'verified' && order.status !== 'refunded' &&
                   <div>
                     <p id="sandbox-checkout-fee-note">The order price above excludes any processing fee. Paystack shows the final total before you confirm. Use a test card only.</p>
                     <button disabled={busy} aria-describedby="sandbox-checkout-fee-note" onClick={() => run(startCheckout)}>Start sandbox checkout</button>

@@ -743,3 +743,30 @@ test('receipt route reads a fresh Pay result for the buyer only and never opens 
   assert.equal((await get('buyer')).status, 404)
   assert.equal(lookups, 3)
 })
+
+test('session endpoint confirms active Store membership without exposing identity, Pay or R2', async t => {
+  const { db, sql } = fixture(t)
+  sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a', 'buyer-a', 1)")
+  const worker = createStoreWorker(async (url, options) => {
+    assert.equal(url, 'https://sso.domislink.com/oauth/userinfo')
+    const token = options.headers.Authorization
+    if (token === 'Bearer expired') return new Response(null, {status:401})
+    if (token === 'Bearer unavailable') return new Response(null, {status:503})
+    return Response.json({sub:'buyer-a',aud:token==='Bearer foreign'?'foreign-client':'store-client',email:'example@example.com',email_verified:true})
+  })
+  const env = {STORE_DB:db, STORE_TENANT_ID:'tenant-a', STORE_OIDC_CLIENT_ID:'store-client', STORE_CHECKOUT_MODE:'disabled'}
+  const call = (token, method='GET', query='') => worker.fetch(new Request('https://store.example/v1/store/session'+query,{
+    method, headers: token ? {Authorization:'Bearer '+token} : {},
+  }),env)
+  const response = await call('valid')
+  assert.deepEqual(await response.json(),{authenticated:true,sandbox_checkout:false})
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store')
+  assert.equal((await call(null)).status,401)
+  assert.equal((await call('expired')).status,401)
+  assert.equal((await call('foreign')).status,401)
+  assert.equal((await call('unavailable')).status,503)
+  assert.equal((await call('valid','POST')).status,405)
+  assert.equal((await call('valid','GET','?tenant=tenant-b')).status,400)
+  sql.exec("UPDATE store_buyer_memberships SET active = 0")
+  assert.equal((await call('valid')).status,401)
+})
