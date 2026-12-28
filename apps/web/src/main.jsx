@@ -5,10 +5,20 @@ import App from './App.jsx'
 import StoreAccount from './StoreAccount.jsx'
 
 const storeClientId = import.meta.env.VITE_STORE_OIDC_CLIENT_ID
+const isAccount = window.location.pathname === '/account'
+
+function UnconfiguredAccount() {
+  return <main className="store-account">
+    <header><a href="/">DomisLink Webstore</a></header>
+    <h1>Buyer and merchant accounts</h1>
+    <p>Central DomisLink sign-in is not configured for this preview. No account, payment or merchant information can be submitted here.</p>
+    <p><a href="/">Browse the preview catalog</a> · <a href="https://domislink.com/">DomisLink ecosystem</a></p>
+  </main>
+}
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    {storeClientId && window.location.pathname === '/account' ? <StoreAccount clientId={storeClientId} /> : <App />}
+    {isAccount ? (storeClientId ? <StoreAccount clientId={storeClientId} /> : <UnconfiguredAccount />) : <App />}
   </StrictMode>,
 )
 

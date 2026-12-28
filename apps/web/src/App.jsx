@@ -240,7 +240,7 @@ function App() {
   return (
     <div className="store">
       <div className="announcement">
-        <span>Little things, made with love.</span>
+        <span>DomisLink Digital Marketplace</span>
         <span>Preview catalog — purchases unavailable</span>
         {!standalone && <button type="button" className="install-store" onClick={installStore}>Install app</button>}
       </div>
@@ -255,7 +255,7 @@ function App() {
           <a href="#shop" onClick={() => setActiveCategory('Templates')}>Templates</a>
           <a href="#shop" onClick={() => setActiveCategory('E-books')}>E-books</a>
           <a href="#about">Our little story</a>
-          {import.meta.env.VITE_STORE_OIDC_CLIENT_ID && <a href="/account">My account</a>}
+          <a href="/account">Buyer / merchant account</a>
         </nav>
         <button className="cart-button" type="button" onClick={() => cartDialog.current.showModal()} aria-label={`Open cart, ${cartCount} items`}>
           <span className="cart-icon" aria-hidden="true">⌑</span>
@@ -268,8 +268,8 @@ function App() {
         <section className="hero">
           <div className="hero-copy">
             <span className="eyebrow"><span className="eyebrow-dot" /> A LITTLE BIT OF INSPIRATION</span>
-            <h1>Good things,<br />made for <em>you.</em></h1>
-            <p>Thoughtful digital finds from independent creators. Here to make your everyday a little more lovely.</p>
+            <h1>Digital goods,<br />made for <em>you.</em></h1>
+            <p>Explore digital products and discover independent creators. Merchants can join through the shared DomisLink identity service when accounts are enabled.</p>
             <a href="#shop" className="hero-link">Find your next favourite <span aria-hidden="true">↘</span></a>
             <div className="hero-note"><span aria-hidden="true">✳</span> A small shop with a big heart</div>
           </div>
@@ -351,25 +351,21 @@ function App() {
         <section className="creator-banner" id="about">
           <span className="creator-flower" aria-hidden="true">✳</span>
           <div><span className="eyebrow">A NOTE FROM US</span><h2>Good things grow <em>together.</em></h2><p>We’re here to champion the makers who put a little extra heart into what they do.</p></div>
-          <a href="#shop">Meet your makers <span aria-hidden="true">↗</span></a>
+          <a href="/account">Merchant accounts <span aria-hidden="true">↗</span></a>
         </section>
 
         <section className="newsletter">
           <span className="eyebrow">LETTERS FROM THE GOOD SIDE</span>
           <h2>A little lovely in your inbox.</h2>
           <p>New finds, creator stories, and notes to make your week. No noise, ever.</p>
-          <form onSubmit={(event) => { event.preventDefault(); setNotice('Thanks for stopping by! Newsletter sign-up is coming soon.'); window.setTimeout(() => setNotice(''), 3500) }}>
-            <label className="visually-hidden" htmlFor="newsletter-email">Your email address</label>
-            <input id="newsletter-email" type="email" placeholder="Your email address" required />
-            <button type="submit">Count me in <span aria-hidden="true">→</span></button>
-          </form>
-          <span className="newsletter-footnote">The occasional good thing. Unsubscribe whenever.</span>
+          <p>Newsletter registration is not enabled in this preview. No email address is collected.</p>
+          <a href="https://domislink.com/">Explore the DomisLink ecosystem ↗</a>
         </section>
       </main>
 
       <footer className="site-footer">
         <a className="wordmark footer-wordmark" href="#top"><span className="brand-symbol" aria-hidden="true">d</span>domislink<span className="wordmark-period">.</span></a>
-        <span>© 2025 Domislink. Made for the little things.</span>
+        <span>DomisLink Webstore · Digital marketplace preview</span>
         <a href="#top">Back to the top ↑</a>
       </footer>
 

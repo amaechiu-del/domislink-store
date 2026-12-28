@@ -2,6 +2,7 @@ import StoreMerchant from './StoreMerchant.jsx'
 import { useEffect, useRef, useState } from 'react'
 import { beginStoreSignIn, finishStoreSignIn, storeRequest } from './store-session'
 import './StoreAccount.css'
+import { normalizeCountry, validateCatalogPage, catalogQuoteCountry } from './catalog-region.js'
 
 const orderStates = {
   quoted: 'Quoted',
@@ -55,16 +56,17 @@ export default function StoreAccount({ clientId }) {
   }
 
   async function loadCatalog(after = '') {
-    const code = country.trim().toUpperCase()
+    const code = normalizeCountry(country)
     const data = await read('/v1/store/catalog?' + new URLSearchParams({ country: code, after }))
-    setCatalog(after ? { ...data, items: [...catalog.items, ...data.items] } : data)
+    setCatalog(validateCatalogPage(data, code, after ? catalog : null))
   }
 
   async function quote(sku) {
+    const selectedCountry = catalogQuoteCountry(catalog, country, sku)
     setReceipt(null)
     setCheckoutUrl(null)
-    if (quoteAttempt.current?.sku !== sku || quoteAttempt.current.country !== catalog.country_code) {
-      quoteAttempt.current = { sku, country: catalog.country_code, id: crypto.randomUUID() }
+    if (quoteAttempt.current?.sku !== sku || quoteAttempt.current.country !== selectedCountry) {
+      quoteAttempt.current = { sku, country: selectedCountry, id: crypto.randomUUID() }
     }
     const { id, country } = quoteAttempt.current
     setOrderId(id)
@@ -163,7 +165,7 @@ export default function StoreAccount({ clientId }) {
           <section>
             <h2>Catalog</h2>
             <form onSubmit={event => { event.preventDefault(); run(() => loadCatalog()) }}>
-              <label>Country code <input value={country} onChange={event => setCountry(event.target.value)} maxLength={2} pattern="[A-Za-z]{2}" required /></label>
+              <label>Country code <input value={country} onChange={event => { setCountry(event.target.value); setCatalog(null) }} disabled={busy} maxLength={2} pattern="[A-Za-z]{2}" required /></label>
               <button disabled={busy}>Load catalog</button>
             </form>
             {catalog && (catalog.items.length ? (
