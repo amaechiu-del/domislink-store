@@ -1,3 +1,4 @@
+import StoreDraftImport from './StoreDraftImport.jsx'
 import { storeCategories } from '../../../shared/store-categories.mjs'
 import { useState } from 'react'
 
@@ -116,6 +117,7 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets, p
         <button disabled={busy}>Save draft</button>
         {editing && <button type="button" disabled={busy} onClick={()=>{setEditing(null);setFormRevision(value=>value+1)}}>Cancel edit</button>}
       </form>
+      <StoreDraftImport path={path} busy={busy} run={run} read={read} reload={()=>load('drafts')}/>
       {notice && <p role="status">{notice}</p>}
       <button disabled={busy} onClick={() => run(() => load('drafts'))}>Load drafts</button>
       {drafts?.items.length > 0 && <ul>{drafts.items.map(item => (

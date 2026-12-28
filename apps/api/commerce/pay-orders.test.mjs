@@ -1463,3 +1463,30 @@ test('financial policy HTTP is opt-in sandbox only and restricted to configured 
  assert.equal((await live(requestPolicy('owner-a'))).status,200)
  assert.equal((await live(requestPolicy('owner-a'))).status,409)
 })
+
+
+test('atomic bulk merchant draft import previews, protects existing catalog and never publishes',async t=>{
+ const {db,sql}=fixture(t)
+ sql.exec("INSERT INTO store_merchant_owners VALUES('tenant-a','merchant-a','owner',1),('tenant-b','merchant-a','other-owner',1)")
+ const handle=createPurchaseHandler({db,authenticate:async token=>({tenantId:token==='other-owner'?'tenant-b':'tenant-a',buyerSubject:token})})
+ const row={sku:'new-a',country_code:'NG',title:'First product',amount_minor:125,currency:'NGN',category:'uncategorized',description:'Description'}
+ const second={...row,sku:'new-b'}
+ const call=(path,rows,token='owner')=>handle(new Request('https://store.example/v1/store/merchants/merchant-a/draft-import/'+path,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({rows})}))
+ assert.equal((await call('preview',[row,second],'intruder')).status,404)
+ let result=await call('preview',[row,second])
+ assert.equal(result.status,200);assert.equal((await result.json()).created,0)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_catalog_drafts').get().n,0)
+ assert.equal((await call('commit',[row,{...second,sku:'demo'}])).status,409)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_catalog_drafts').get().n,0)
+ assert.equal((await call('commit',[row,{...second,sku:'NEW-A'}])).status,400)
+ assert.equal((await call('commit',[row,{...second,currency:'ZZZ'}])).status,400)
+ assert.equal((await call('commit',[row,{...second,amount_minor:12.2}])).status,400)
+ result=await call('commit',[row,second]);assert.equal(result.status,200);assert.equal((await result.json()).created,2)
+ assert.equal((await call('commit',[{...row,title:'Overwrite attempt'},{...second,sku:'new-c'}])).status,409)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_catalog_drafts').get().n,2)
+ assert.equal(sql.prepare('SELECT title FROM store_catalog_drafts WHERE sku=?').get('new-a').title,'First product')
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_catalog_submissions').get().n,0)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_catalog').get().n,3)
+ assert.equal((await call('commit',[row],'other-owner')).status,200)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_catalog_drafts WHERE tenant_id=?').get('tenant-b').n,1)
+})
