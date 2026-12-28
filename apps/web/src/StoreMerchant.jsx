@@ -125,14 +125,9 @@ function SandboxCatalogReview({ busy, run, read }) {
 
   async function update(item, action, fields = {}) {
     setNotice('')
-    const result = await read('/v1/store/catalog-reviews/' + encodeURIComponent(item.submission_id) + '/' + action,
+    await read('/v1/store/catalog-reviews/' + encodeURIComponent(item.submission_id) + '/' + action,
       send('PUT', { merchant_id: item.merchant_id, ...fields }))
-    setApproved(page => ({
-      ...page,
-      items: page.items.map(row => row.submission_id !== item.submission_id ? row : action === 'pay-match'
-        ? { ...row, matched_product_id: result.product_id }
-        : { ...row, visibility: action === 'sandbox-pause' ? 'paused' : 'published' }),
-    }))
+    await load('approved')
     if (action !== 'pay-match') setAudit(null)
     setNotice({ 'pay-match': 'Pay match saved.', 'sandbox-publish': 'Sandbox listing published.',
       'sandbox-pause': 'Sandbox listing paused.' }[action])
@@ -146,6 +141,14 @@ function SandboxCatalogReview({ busy, run, read }) {
       {approved?.items.length > 0 && <ul>{approved.items.map(item => (
         <li key={item.submission_id}>
           <span>{item.title} · {item.merchant_id} · {item.visibility}</span>
+          <span>{{
+            match_required: 'Match a verified Pay sandbox product first.',
+            pay_product_unavailable: 'Pay product unavailable.',
+            price_mismatch: 'Pay price or currency does not match.',
+            refresh_match: 'Refresh the Pay match before publication.',
+            sku_conflict: 'This SKU is already occupied.',
+            ready: 'Ready for sandbox publication.',
+          }[item.publication_readiness] ?? 'Readiness unverified.'}</span>
           <form onSubmit={event => {
             event.preventDefault()
             const product_id = String(new FormData(event.currentTarget).get('product_id')).trim()
@@ -155,7 +158,7 @@ function SandboxCatalogReview({ busy, run, read }) {
               defaultValue={item.matched_product_id ?? ''} disabled={busy} /></label>
             <button disabled={busy}>Match Pay product</button>
           </form>
-          {item.matched_product_id && item.visibility !== 'published' &&
+          {item.publication_readiness === 'ready' && item.visibility !== 'published' &&
             <button disabled={busy} onClick={() => run(() => update(item, 'sandbox-publish'))}>
               {item.visibility === 'paused' ? 'Restore sandbox listing' : 'Publish to sandbox'}
             </button>}
@@ -209,7 +212,60 @@ function CatalogReviewer({ busy, run, read }) {
   )
 }
 
-export default function StoreMerchant({ busy, run, read }) {
+function MerchantOnboarding({ busy, run, read, access, reloadAccess }) {
+  const [applications, setApplications] = useState(null)
+  const [queue, setQueue] = useState(null)
+  const [notice, setNotice] = useState('')
+  const ownPath = '/v1/store/merchant-applications'
+  const reviewPath = '/v1/store/merchant-application-reviews'
+  async function load(kind, after = '') {
+    const page = await read((kind === 'own' ? ownPath : reviewPath) + '?' + new URLSearchParams({ after }))
+    const set = kind === 'own' ? setApplications : setQueue
+    set(previous => after ? { ...page, items: [...previous.items, ...page.items] } : page)
+  }
+  async function submit(event) {
+    const data = new FormData(event.currentTarget)
+    await read(ownPath, send('POST', { display_name: String(data.get('display_name')).trim(),
+      country_code: String(data.get('country_code')).trim().toUpperCase() }))
+    setNotice('Merchant application submitted for review.')
+    await load('own')
+  }
+  async function decide(item, decision) {
+    await read(reviewPath + '/' + encodeURIComponent(item.application_id), send('PUT', { decision }))
+    setNotice(decision === 'approved' ? 'Merchant access approved.' : 'Merchant application rejected.')
+    await load('review')
+  }
+  const open = applications?.items.some(item => item.status !== 'rejected')
+  return <div>
+    <h3>Become a merchant</h3>
+    <p>Apply with your existing DomisLink account. A reviewer must approve access before you can publish products. Approval is not a government or identity verification badge.</p>
+    {notice && <p role="status">{notice}</p>}
+    <button disabled={busy} onClick={() => run(() => load('own'))}>Check my applications</button>
+    {applications && !open && <form onSubmit={event => { event.preventDefault(); run(() => submit(event)) }}>
+      <label>Shop name <input name="display_name" maxLength={120} required disabled={busy} /></label>
+      <label>Country <input name="country_code" maxLength={2} defaultValue="NG" pattern="[A-Za-z]{2}" required disabled={busy} /></label>
+      <button disabled={busy}>Apply to sell</button>
+    </form>}
+    {applications?.items.length > 0 && <ul>{applications.items.map(item => <li key={item.application_id}>
+      <span>{item.display_name} · {item.country_code} · {item.status}</span>
+      {item.status === 'approved' && <button disabled={busy} onClick={() => run(() => reloadAccess())}>Open merchant tools</button>}
+    </li>)}</ul>}
+    {applications?.next_cursor && <button disabled={busy} onClick={() => run(() => load('own', applications.next_cursor))}>More applications</button>}
+    {access?.reviewer && <div>
+      <h3>Merchant application review</h3>
+      <button disabled={busy} onClick={() => run(() => load('review'))}>Load applications for review</button>
+      {queue?.items.length > 0 && <ul>{queue.items.map(item => <li key={item.application_id}>
+        <span>{item.display_name} · {item.country_code}</span>
+        <button disabled={busy} onClick={() => run(() => decide(item,'approved'))}>Approve merchant</button>
+        <button disabled={busy} onClick={() => run(() => decide(item,'rejected'))}>Reject application</button>
+      </li>)}</ul>}
+      {queue && !queue.items.length && <p>No pending merchant applications.</p>}
+      {queue?.next_cursor && <button disabled={busy} onClick={() => run(() => load('review', queue.next_cursor))}>More applications for review</button>}
+    </div>}
+  </div>
+}
+
+export default function StoreMerchant({ busy, run, read, sandboxCheckout }) {
   const [access, setAccess] = useState(null)
   const [merchant, setMerchant] = useState('')
   async function load(after = '') {
@@ -221,6 +277,7 @@ export default function StoreMerchant({ busy, run, read }) {
   return (
     <section>
       <h2>Merchant tools</h2>
+      <MerchantOnboarding busy={busy} run={run} read={read} access={access} reloadAccess={load} />
       <button disabled={busy} onClick={() => run(() => load())}>Check merchant access</button>
       {access && !access.merchants.length && !access.reviewer && <p>No merchant or reviewer access.</p>}
       {!!access?.merchants.length && (
@@ -231,7 +288,7 @@ export default function StoreMerchant({ busy, run, read }) {
       {access?.next_cursor && <button disabled={busy} onClick={() => run(() => load(access.next_cursor))}>More merchants</button>}
       {merchant && <CatalogMerchant key={merchant} merchant={merchant} busy={busy} run={run} read={read} />}
       {access?.reviewer && <CatalogReviewer busy={busy} run={run} read={read} />}
-      {access?.reviewer && import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' &&
+      {access?.reviewer && sandboxCheckout && import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' &&
         <SandboxCatalogReview busy={busy} run={run} read={read} />}
     </section>
   )

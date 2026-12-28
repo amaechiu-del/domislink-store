@@ -235,7 +235,7 @@ export default function StoreAccount({ clientId }) {
               </>
             )}
           </section>
-          <StoreMerchant busy={busy} run={run} read={read} />
+          <StoreMerchant busy={busy} run={run} read={read} sandboxCheckout={sandboxCheckout} />
           <section>
             <h2>My downloads</h2>
             <button disabled={busy} onClick={() => run(() => loadPurchases())}>Load downloads</button>

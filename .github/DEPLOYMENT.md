@@ -9,3 +9,7 @@ Preview builds leave `VITE_STORE_OIDC_CLIENT_ID` unset and `VITE_STORE_SANDBOX_C
 ## Account acceptance
 
 Webstore is an Android-lookalike browser PWA only; no native Android APK. Register an existing Central SSO public client with the exact HTTPS /account callback and set the matching frontend and Worker client IDs. The same-origin Worker must serve GET /v1/store/session to verify active membership before private UI is shown. Anonymous, expired and wrong-client tokens must return 401, service outages 503, and valid members 200 with only an authenticated flag and sandbox capability. A static SPA fallback is not a valid session response. Confirm two isolated buyer identities and a merchant through the existing authorized staging deployment; do not turn on checkout just to verify sign-in.
+
+## Merchant onboarding and publication
+
+Migration 0017 adds tenant-scoped merchant applications and atomic owner grants on reviewer approval. Apply it first to an isolated, authorized Store staging database; it has not been applied remotely. The applicant must have active Store membership; authorized reviewers cannot approve their own application. Approval is not identity verification. Publication readiness uses recorded Pay sandbox observations, exact price/currency and SKU collision checks; the existing publication operation revalidates readiness. No new payment provider or production catalog mutation is enabled by this batch.

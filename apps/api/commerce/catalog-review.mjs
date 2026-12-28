@@ -134,10 +134,25 @@ export async function listApprovedSandboxSubmissions(db, { tenantId, buyerSubjec
     SELECT submission.merchant_id, submission.submission_id, submission.sku, submission.title,
       submission.country_code, submission.amount_minor, submission.currency,
       matched.product_id AS matched_product_id,
+      CASE WHEN matched.product_id IS NULL THEN 'match_required'
+        WHEN observation.product_id IS NULL OR observation.enabled <> 1 THEN 'pay_product_unavailable'
+        WHEN observation.amount_minor <> submission.amount_minor OR observation.currency <> submission.currency THEN 'price_mismatch'
+        WHEN observation.observed_at <> matched.observed_at OR
+          julianday(observation.observed_at) IS NULL OR
+          julianday(observation.observed_at) NOT BETWEEN julianday('now','-24 hours') AND julianday('now') THEN 'refresh_match'
+        WHEN occupied.sku IS NOT NULL AND (occupied.sandbox_submission_id IS NOT submission.submission_id OR
+          occupied.sandbox_merchant_id IS NOT submission.merchant_id OR occupied.product_id IS NOT matched.product_id OR
+          occupied.amount_minor IS NOT submission.amount_minor OR occupied.currency IS NOT submission.currency) THEN 'sku_conflict'
+        ELSE 'ready' END AS publication_readiness,
       CASE WHEN catalog.sandbox_submission_id IS NULL THEN 'unpublished'
         WHEN catalog.enabled = 1 THEN 'published' ELSE 'paused' END AS visibility
     FROM store_catalog_submissions AS submission
     LEFT JOIN store_catalog_pay_matches AS matched USING (tenant_id, merchant_id, submission_id)
+    LEFT JOIN store_pay_catalog_observations AS observation
+      ON observation.tenant_id=submission.tenant_id AND observation.merchant_id=submission.merchant_id
+      AND observation.country_code=submission.country_code AND observation.product_id=matched.product_id
+    LEFT JOIN store_catalog AS occupied ON occupied.tenant_id=submission.tenant_id
+      AND occupied.country_code=submission.country_code AND occupied.sku=submission.sku
     LEFT JOIN store_catalog AS catalog ON catalog.tenant_id = submission.tenant_id
       AND catalog.sandbox_merchant_id = submission.merchant_id
       AND catalog.sandbox_submission_id = submission.submission_id

@@ -1,3 +1,4 @@
+import { listOwnApplications, submitMerchantApplication, listMerchantReviewQueue, decideMerchantApplication } from './merchant-onboarding.mjs'
 import { listApprovedSandboxSubmissions, listReviewQueue, listSandboxCatalogAudit, pauseSandboxCatalogItem, publishSandboxCatalogItem, recordPayCatalogMatch, recordReviewDecision } from './catalog-review.mjs'
 import { listSubmissions, submitDraft, withdrawSubmission } from './merchant-submissions.mjs'
 import { getMerchantAccess, listCatalogDrafts, merchantIdentifier, saveCatalogDraft } from './merchant-catalog.mjs'
@@ -58,21 +59,24 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const route = /^\/v1\/store\/orders\/([^/]+)(?:\/(claim|checkout|download|receipt))?$/.exec(url.pathname)
     const merchant = /^\/v1\/store\/merchants\/([^/]+)\/(drafts|submissions|inventory)(?:\/([^/]+))?$/.exec(url.pathname)
     const review = /^\/v1\/store\/catalog-reviews(?:\/([a-f0-9-]{36})(?:\/(pay-match|sandbox-publish|sandbox-pause))?)?$/.exec(url.pathname)
+    const applications = url.pathname === '/v1/store/merchant-applications'
+    const applicationReview = /^\/v1\/store\/merchant-application-reviews(?:\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?$/.exec(url.pathname)
     const session = url.pathname === '/v1/store/session'
     const merchantAccess = url.pathname === '/v1/store/merchant-access'
     const audit = url.pathname === '/v1/store/sandbox-catalog-audit'
     const listing = url.pathname === '/v1/store/purchases'
     const history = url.pathname === '/v1/store/orders'
     const catalog = url.pathname === '/v1/store/catalog'
-    if (!session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
+    if (!applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
 
-    const action = session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
+    const action = applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
     if ((action === 'checkout' || audit || review?.[2]) && !sandboxCheckout) return reply(404)
     if (merchant?.[3] && (!['submissions','inventory'].includes(action) || !merchantIdentifier.test(merchant[3]))) return reply(404)
     if (action === 'inventory' && !merchant[3]) return reply(404)
     const allowed = {
       claim: ['POST'], checkout: ['POST'], order: ['GET', 'PUT'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
       submissions: merchant?.[3] ? ['DELETE'] : ['GET', 'POST'],
+      applications: ['GET','POST'], 'application-review': applicationReview?.[1] ? ['PUT'] : ['GET'],
       review: review?.[1] ? ['PUT'] : ['GET'],
     }[action] ?? ['GET']
     if (!allowed.includes(request.method)) return reply(405, { Allow: allowed.join(', ') })
@@ -83,7 +87,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     if (merchant && !merchantIdentifier.test(merchant[1])) return reply(400)
     if (session) {
       if (url.search) return reply(400)
-    } else if (listing || history || catalog || merchant || review || audit || merchantAccess) {
+    } else if (applications || applicationReview || listing || history || catalog || merchant || review || audit || merchantAccess) {
       const cursors = url.searchParams.getAll('after')
       after = cursors[0] ?? ''
       if (cursors.length > 1 || after.length > 128 || after.trim() !== after) return reply(400)
@@ -112,6 +116,16 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       const { tenantId, buyerSubject } = identity
       const context = { tenantId, buyerSubject, orderId }
 
+      if (action === 'applications') {
+        if (request.method === 'GET') return json(await listOwnApplications(db, identity, after))
+        const saved = await submitMerchantApplication(db, identity, await readStoreJson(request))
+        return saved ? json(saved) : reply(404)
+      }
+      if (action === 'application-review') {
+        if (request.method === 'GET') return json(await listMerchantReviewQueue(db, identity, after))
+        const saved = await decideMerchantApplication(db, identity, applicationReview[1], await readStoreJson(request))
+        return saved ? json(saved) : reply(404)
+      }
       if (action === 'session') return json({ authenticated: true, sandbox_checkout: sandboxCheckout === true })
       if (action === 'merchant-access') return json(await getMerchantAccess(db, identity, after))
       if (action === 'audit') {
@@ -200,6 +214,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         case 'verified_email_required':
         case 'checkout_price_mismatch':
         case 'checkout_unavailable':
+        case 'application_conflict':
         case 'order_conflict':
         case 'order_not_bound':
         case 'payment_not_verified':

@@ -27,6 +27,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0014_sandbox_checkout_admission.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0015_sandbox_catalog_audit.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0016_merchant_inventory_counts.sql', import.meta.url), 'utf8'))
+  sql.exec(readFileSync(new URL('../migrations/0017_merchant_onboarding.sql', import.meta.url), 'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -562,7 +563,22 @@ test('sandbox catalog publication requires a fresh match and preserves existing 
   for (const product of ['product-a', 'product-b', 'product-c']) assert.equal((await call(product)).status, 404)
   assert.equal((await call('product-d', 'buyer-a')).status, 404)
   assert.equal((await call('product-d', 'reviewer-a', false)).status, 404)
+  const readiness = async () => {
+    const handler = createPurchaseHandler({db,sandboxCheckout:true,authenticate:async()=>({tenantId:'tenant-a',buyerSubject:'reviewer-a'})})
+    const response=await handler(new Request('https://store.example/v1/store/catalog-reviews?status=approved',{headers:{Authorization:'Bearer fixture'}}))
+    return (await response.json()).items[0].publication_readiness
+  }
+  assert.equal(await readiness(),'match_required')
   assert.equal((await (await call('product-d')).json()).product_id, 'product-d')
+  assert.equal(await readiness(),'ready')
+  sql.exec("UPDATE store_pay_catalog_observations SET amount_minor=1201 WHERE product_id='product-d'")
+  assert.equal(await readiness(),'price_mismatch')
+  sql.exec("UPDATE store_pay_catalog_observations SET amount_minor=1200, observed_at='2000-01-01 00:00:00' WHERE product_id='product-d'")
+  assert.equal(await readiness(),'refresh_match')
+  sql.exec("UPDATE store_pay_catalog_observations SET observed_at=CURRENT_TIMESTAMP WHERE product_id='product-d'")
+  assert.equal((await call('product-d')).status,200)
+  assert.equal(await readiness(),'ready')
+
   const publish = (sandboxCheckout = true) => createPurchaseHandler({
     db, sandboxCheckout, authenticate: async () => ({ tenantId: 'tenant-a', buyerSubject: 'reviewer-a' }),
   })(new Request(`https://store.example/v1/store/catalog-reviews/${id}/sandbox-publish`, {
@@ -572,11 +588,13 @@ test('sandbox catalog publication requires a fresh match and preserves existing 
   assert.equal((await publish(false)).status, 404)
   sql.exec("UPDATE store_pay_catalog_observations SET enabled = 0 WHERE product_id = 'product-d'")
   assert.equal((await publish()).status, 404)
+  assert.equal(await readiness(),'pay_product_unavailable')
   sql.exec("UPDATE store_pay_catalog_observations SET enabled = 1 WHERE product_id = 'product-d'")
   sql.exec(`INSERT INTO store_catalog (
     tenant_id, sku, product_id, country_code, amount_minor, currency, enabled
   ) VALUES ('tenant-a', 'draft', 'existing', 'NG', 1000, 'NGN', 1)`)
   assert.equal((await publish()).status, 404)
+  assert.equal(await readiness(),'sku_conflict')
   assert.equal(sql.prepare("SELECT product_id FROM store_catalog WHERE sku = 'draft'").get().product_id, 'existing')
   sql.exec("DELETE FROM store_catalog WHERE sku = 'draft'")
   const published = await (await publish()).json()
@@ -603,6 +621,7 @@ test('sandbox catalog publication requires a fresh match and preserves existing 
   }, checkoutContext), /checkout_unavailable/)
   sql.exec("UPDATE store_pay_catalog_observations SET enabled = 0 WHERE product_id = 'product-d'")
   assert.equal((await publish()).status, 404)
+  assert.equal(await readiness(),'pay_product_unavailable')
   sql.exec("UPDATE store_pay_catalog_observations SET enabled = 1 WHERE product_id = 'product-d'")
   assert.equal((await publish()).status, 200)
   const status = await startSandboxCheckout(db, {
@@ -769,4 +788,65 @@ test('session endpoint confirms active Store membership without exposing identit
   assert.equal((await call('valid','GET','?tenant=tenant-b')).status,400)
   sql.exec("UPDATE store_buyer_memberships SET active = 0")
   assert.equal((await call('valid')).status,401)
+})
+
+test('merchant application is own-account only and review atomically gives one merchant grant', async t => {
+  const {db,sql}=fixture(t)
+  sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a','buyer-a',1),('tenant-a','reviewer',1),('tenant-b','reviewer',1),('tenant-a','other',1)")
+  sql.exec("INSERT INTO store_catalog_reviewers VALUES ('tenant-a','reviewer',1),('tenant-a','buyer-a',1),('tenant-b','reviewer',1)")
+  const identities={buyer:{tenantId:'tenant-a',buyerSubject:'buyer-a'}, reviewer:{tenantId:'tenant-a',buyerSubject:'reviewer'}, foreign:{tenantId:'tenant-b',buyerSubject:'reviewer'}, other:{tenantId:'tenant-a',buyerSubject:'other'}}
+  const handle=createPurchaseHandler({db,authenticate:async token=>identities[token]})
+  const call=(actor,path,method='GET',body)=>handle(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+actor,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}))
+  const input={display_name:'Example shop',country_code:'NG'}
+  const created=await call('buyer','merchant-applications','POST',input)
+  assert.equal(created.status,200)
+  const app=await created.json()
+  assert.equal(app.status,'pending')
+  assert.equal(app.applicant_subject,undefined)
+  assert.equal((await (await call('buyer','merchant-applications','POST',input)).json()).application_id,app.application_id)
+  assert.equal((await call('buyer','merchant-applications','POST',{...input,display_name:'Other'})).status,409)
+  assert.equal((await call('buyer','merchant-applications','POST',{...input,merchant_id:'chosen'})).status,400)
+  assert.deepEqual((await (await call('other','merchant-applications')).json()).items,[])
+  assert.deepEqual((await (await call('buyer','merchant-application-reviews')).json()).items,[])
+  assert.deepEqual((await (await call('foreign','merchant-application-reviews')).json()).items,[])
+  const review='merchant-application-reviews/'+app.application_id
+  for(const actor of ['buyer','other','foreign']) assert.equal((await call(actor,review,'PUT',{decision:'approved'})).status,404)
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM store_merchant_owners').get().n,0)
+  assert.equal((await (await call('reviewer','merchant-application-reviews')).json()).items.length,1)
+  assert.equal((await call('reviewer',review,'PUT',{decision:'approved'})).status,200)
+  assert.equal((await call('reviewer',review,'PUT',{decision:'approved'})).status,200)
+  assert.equal((await call('reviewer',review,'PUT',{decision:'rejected'})).status,404)
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM store_merchant_owners').get().n,1)
+  assert.deepEqual((await (await call('buyer','merchant-access')).json()).merchants,[app.application_id])
+  assert.equal((await call('buyer','merchants/'+app.application_id+'/drafts','PUT',{sku:'guide',country_code:'NG',title:'Guide',amount_minor:10000,currency:'NGN'})).status,200)
+  assert.equal((await call('other','merchants/'+app.application_id+'/drafts','PUT',{sku:'guide',country_code:'NG',title:'Guide',amount_minor:1,currency:'NGN'})).status,404)
+})
+
+test('rejected merchant application can be resubmitted and inactive membership cannot be approved', async t => {
+  const {db,sql}=fixture(t)
+  sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a','buyer-a',1),('tenant-a','reviewer',1)")
+  sql.exec("INSERT INTO store_catalog_reviewers VALUES ('tenant-a','reviewer',1)")
+  const {submitMerchantApplication,decideMerchantApplication}=await import('./merchant-onboarding.mjs')
+  const buyer={tenantId:'tenant-a',buyerSubject:'buyer-a'}, reviewer={tenantId:'tenant-a',buyerSubject:'reviewer'}
+  const input={display_name:'Shop',country_code:'NG'}
+  const first=await submitMerchantApplication(db,buyer,input)
+  assert.equal((await decideMerchantApplication(db,reviewer,first.application_id,{decision:'rejected'})).status,'rejected')
+  const retry=await submitMerchantApplication(db,buyer,input)
+  assert.notEqual(first.application_id,retry.application_id)
+  sql.exec("UPDATE store_buyer_memberships SET active=0 WHERE buyer_subject='buyer-a'")
+  assert.equal(await decideMerchantApplication(db,reviewer,retry.application_id,{decision:'approved'}),null)
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM store_merchant_owners").get().n,0)
+})
+
+test('merchant grant collision rolls back application approval completely', async t => {
+  const {db,sql}=fixture(t)
+  sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a','buyer-a',1),('tenant-a','reviewer',1)")
+  sql.exec("INSERT INTO store_catalog_reviewers VALUES ('tenant-a','reviewer',1)")
+  const {submitMerchantApplication,decideMerchantApplication}=await import('./merchant-onboarding.mjs')
+  const buyer={tenantId:'tenant-a',buyerSubject:'buyer-a'}, reviewer={tenantId:'tenant-a',buyerSubject:'reviewer'}
+  const app=await submitMerchantApplication(db,buyer,{display_name:'Shop',country_code:'NG'})
+  sql.prepare('INSERT INTO store_merchant_owners VALUES (?,?,?,1)').run('tenant-a',app.application_id,'existing-owner')
+  await assert.rejects(decideMerchantApplication(db,reviewer,app.application_id,{decision:'approved'}),/merchant_id_collision/)
+  assert.equal(sql.prepare('SELECT status FROM store_merchant_applications').get().status,'pending')
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM store_merchant_owners').get().n,1)
 })
