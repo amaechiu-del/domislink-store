@@ -5,6 +5,7 @@ import {fetchPublicCatalog} from './public-catalog.js'
 import {normalizeCountry} from './catalog-region.js'
 
 export default function PublicCatalog(){
+ const agent=new URLSearchParams(window.location.search).get('agent')
  const [country,setCountry]=useState('NG')
  const [category,setCategory]=useState('')
  const [search,setSearch]=useState('')
@@ -15,14 +16,14 @@ export default function PublicCatalog(){
   setBusy(true);setMessage('')
   try{
    const code=normalizeCountry(country)
-   setPage(await fetchPublicCatalog({country:code,category,q:search.trim(),after},after?page:null))
+   setPage(await fetchPublicCatalog({country:code,category,q:search.trim(),after,...(agent?{agent}:{})},after?page:null))
   }catch(error){setPage(null);setMessage(error.message)}
   finally{setBusy(false)}
  }
  return <section className="shop-section published-catalog" id="published">
   <div className="section-heading"><div>
    <span className="eyebrow section-eyebrow">MERCHANT SHOWCASE</span>
-   <h2>Discover approved products.</h2>
+   <h2>{page?.agent_slug ? `Storefront: ${page.agent_slug}` : 'Discover approved products.'}</h2>
    <p>Only merchant-authorized, independently reviewed listings appear here. Listed prices are informational; checkout is not available in this showcase.</p>
   </div></div>
   <form className="public-filters" onSubmit={event=>{event.preventDefault();load()}}>

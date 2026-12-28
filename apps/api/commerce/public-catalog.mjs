@@ -1,3 +1,4 @@
+import {validResellerSlug} from './reseller-storefronts.mjs'
 import {isStoreCategory} from '../../../shared/store-categories.mjs'
 import {merchantIdentifier} from './merchant-identifiers.mjs'
 import {reviewerAccess} from './catalog-review.mjs'
@@ -56,20 +57,29 @@ export async function publicCatalogResponse(request,env){
  if(request.method!=='GET')return new Response(null,{status:405,headers:{...headers,Allow:'GET'}})
  if(!env.STORE_TENANT_ID)return reply(503)
  const params=new URL(request.url).searchParams
- const keys=['country','q','category','currency','after']
+ const keys=['country','q','category','currency','after','agent']
  if([...params.keys()].some(key=>!keys.includes(key))||keys.some(key=>params.getAll(key).length>1))return reply(400)
  const country=params.get('country'),category=params.get('category')??'',currency=params.get('currency')??'',after=params.get('after')??'',q=(params.get('q')??'').trim()
  if(!/^[A-Z]{2}$/.test(country??'')||(category&&!isStoreCategory(category))||(currency&&!/^[A-Z]{3}$/.test(currency))||
   (after&&!uuid.test(after))||q.length>100||/[\u0000-\u001f\u007f]/.test(q))return reply(400)
+ const agent=params.get('agent')
+ if(agent!==null){
+  if(env.STORE_RESELLERS_ENABLED!=='true')return reply(404)
+  if(!validResellerSlug(agent))return reply(400)
+ }
  try{
+  if(agent && !await env.STORE_DB.prepare(
+   "SELECT slug FROM store_reseller_storefronts WHERE tenant_id=? AND slug=? AND state='approved'"
+  ).bind(env.STORE_TENANT_ID,agent).first())return reply(404)
   const {results}=await env.STORE_DB.prepare(`SELECT public_id,title,category,description,amount_minor,currency
    FROM store_catalog_submissions AS submission
    WHERE tenant_id=? AND country_code=? AND public_id>? AND public_visible=1 AND public_consent=1
    AND decision='approved' AND withdrawn_at IS NULL AND ${activeMerchant}
+   ${agent?`AND EXISTS (SELECT 1 FROM store_reseller_storefronts WHERE tenant_id=submission.tenant_id AND slug=? AND state='approved')`:''}
    AND (?='' OR category=?) AND (?='' OR currency=?)
    AND (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(description),lower(?))>0)
-   ORDER BY public_id LIMIT 26`).bind(env.STORE_TENANT_ID,country,after,category,category,currency,currency,q,q,q).all()
+   ORDER BY public_id LIMIT 26`).bind(env.STORE_TENANT_ID,country,after,...(agent?[agent]:[]),category,category,currency,currency,q,q,q).all()
   const items=results.slice(0,25)
-  return reply(200,{country_code:country,items,next_cursor:results.length>25?items.at(-1).public_id:null,checkout_enabled:false})
+  return reply(200,{country_code:country,items,next_cursor:results.length>25?items.at(-1).public_id:null,checkout_enabled:false,...(agent?{agent_slug:agent}:{})})
  }catch{return reply(503)}
 }

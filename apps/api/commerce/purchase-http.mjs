@@ -1,3 +1,4 @@
+import {getReseller,enrollReseller,pendingResellers,decideReseller,validResellerSlug} from './reseller-storefronts.mjs'
 import {setPublicConsent,listPublicReviewQueue,setPublicVisibility} from './public-catalog.mjs'
 import { isStoreCategory } from '../../../shared/store-categories.mjs'
 import {listSavedProducts,saveProduct,removeProduct} from './saved-products.mjs'
@@ -60,9 +61,11 @@ async function readStoreJson(request) {
 
 // authenticate must verify the bearer token and resolve active tenant membership.
 // Return null for denied access and throw if the identity service is unavailable.
-export function createPurchaseHandler({ db, pay, files, authenticate, sandboxCheckout = false, merchantAssets = false, publicCatalog=false, registry = async()=>({registry:'not_configured'}), communications=async()=>({communications:'not_configured'}) }) {
+export function createPurchaseHandler({ db, pay, files, authenticate, sandboxCheckout = false, merchantAssets = false, publicCatalog=false, resellers=false, registry = async()=>({registry:'not_configured'}), communications=async()=>({communications:'not_configured'}) }) {
   return async function handlePurchase(request) {
     const url = new URL(request.url)
+    const reseller = /^(?:\/v1\/store\/)(reseller-enrollment|reseller-reviews)(?:\/([^/]+))?$/.exec(url.pathname)
+    if(reseller && (!resellers || (reseller[1]==='reseller-enrollment' && reseller[2])))return reply(404)
     const route = /^\/v1\/store\/orders\/([^/]+)(?:\/(claim|checkout|download|receipt|delivery|fulfill|cancel))?$/.exec(url.pathname)
     const merchant = /^\/v1\/store\/merchants\/([^/]+)\/(drafts|submissions|inventory|dashboard|assets|fulfillment|public-consent)(?:\/([^/]+))?$/.exec(url.pathname)
     const publicReview=/^\/v1\/store\/public-reviews(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname)
@@ -81,9 +84,9 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const listing = url.pathname === '/v1/store/purchases'
     const history = url.pathname === '/v1/store/orders'
     const catalog = url.pathname === '/v1/store/catalog'
-    if (!publicReview && !savedProducts && !comms && !preferences && !ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
+    if (!reseller && !publicReview && !savedProducts && !comms && !preferences && !ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
 
-    const action = publicReview?'public-review':savedProducts?'saved-products':comms?'comms':preferences ? 'preferences' : ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
+    const action = reseller?reseller[1]:publicReview?'public-review':savedProducts?'saved-products':comms?'comms':preferences ? 'preferences' : ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
     if ((publicReview||action==='public-consent')&&!publicCatalog)return reply(404)
     if(action==='public-consent'&&(!merchant?.[3]||!/^[a-f0-9-]{36}$/.test(merchant[3])))return reply(400)
     if ((action==='assets'||assetReview) && (!sandboxCheckout || !merchantAssets)) return reply(404)
@@ -93,6 +96,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     if (action === 'assets' && merchant[3] && !/^[a-f0-9-]{36}$/.test(merchant[3])) return reply(400)
     if (action === 'inventory' && !merchant[3]) return reply(404)
     const allowed = {
+      'reseller-enrollment':['GET','POST'], 'reseller-reviews':reseller?.[2]?['PUT']:['GET'],
       'public-review':publicReview?.[1]?['PUT']:['GET'],'public-consent':['PUT'], 'saved-products':savedProducts?.[1]?['PUT','DELETE']:['GET'], preferences: ['GET','PUT'], claim: ['POST'], fulfill: ['POST'], cancel:['POST'], checkout: ['POST'], order: ['GET', 'PUT'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
       submissions: merchant?.[3] ? ['DELETE'] : ['GET', 'POST'],
       assets: merchant?.[3] ? ['PUT'] : ['GET'], 'asset-review': assetReview?.[1] ? ['GET','PUT'] : ['GET'],
@@ -108,7 +112,13 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     let currency=''
     let category=''
     if (merchant && !merchantIdentifier.test(merchant[1])) return reply(400)
-    if (session || ecosystem || preferences || comms) {
+    if(reseller){
+      const values=url.searchParams.getAll('after')
+      if([...url.searchParams.keys()].some(key=>key!=='after')||values.length>1||
+        (values.length && (action!=='reseller-reviews'||reseller[2]||!validResellerSlug(values[0]))))return reply(400)
+      if(reseller[2]&&!validResellerSlug(reseller[2]))return reply(400)
+      after=values[0]??''
+    } else if (session || ecosystem || preferences || comms) {
       if (url.search) return reply(400)
     } else if (publicReview || savedProducts || assetReview || management || applications || applicationReview || listing || history || catalog || merchant || review || audit || merchantAccess) {
       const cursors = url.searchParams.getAll('after')
@@ -202,6 +212,16 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       if(action==='ecosystem'){
         const access=await getMerchantAccess(db,identity,'')
         return access.reviewer?json(await registry()):reply(404)
+      }
+      if(action==='reseller-enrollment'){
+        if(request.method==='GET'){const entry=await getReseller(db,identity);return entry?json(entry):reply(404)}
+        const entry=await enrollReseller(db,identity,await readStoreJson(request))
+        return entry?json(entry):reply(409)
+      }
+      if(action==='reseller-reviews'){
+        if(!reseller[2])return json(await pendingResellers(db,identity,after))
+        const entry=await decideReseller(db,identity,reseller[2],await readStoreJson(request))
+        return entry?json(entry):reply(404)
       }
       if(action==='public-review'){
         if(request.method==='GET')return json(await listPublicReviewQueue(db,identity,after))

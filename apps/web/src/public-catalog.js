@@ -1,9 +1,9 @@
 import {isStoreCategory} from '../../../shared/store-categories.mjs'
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-export function validatePublicCatalog(page,country,prior=null){
+export function validatePublicCatalog(page,country,prior=null,agent=null){
  if(!page||page.country_code!==country||page.checkout_enabled!==false||!Array.isArray(page.items)||
    page.items.length>25||(page.next_cursor!==null&&!uuid.test(page.next_cursor??''))||
-   (prior&&prior.country_code!==country))throw new Error('Published catalog is not connected.')
+   (page.agent_slug??null)!==agent || (prior&&(prior.country_code!==country||(prior.agent_slug??null)!==agent)))throw new Error('Published catalog is not connected.')
  const seen=new Set()
  const items=[...(prior?.items??[]),...page.items].map(item=>{
   if(!item||!uuid.test(item.public_id??'')||seen.has(item.public_id)||typeof item.title!=='string'||!item.title||
@@ -14,7 +14,7 @@ export function validatePublicCatalog(page,country,prior=null){
   return {public_id,title,category,description,amount_minor,currency}
  })
  if(page.next_cursor!==null&&(!page.items.length||page.next_cursor!==page.items.at(-1).public_id||page.next_cursor===prior?.next_cursor))throw new Error('Invalid catalog page.')
- return {country_code:country,items,next_cursor:page.next_cursor,checkout_enabled:false}
+ return {country_code:country,items,next_cursor:page.next_cursor,checkout_enabled:false,...(agent?{agent_slug:agent}:{})}
 }
 export async function fetchPublicCatalog(params,prior=null,fetcher=fetch){
  const response=await fetcher('/v1/store/public-catalog?'+new URLSearchParams(params),{
@@ -22,5 +22,5 @@ export async function fetchPublicCatalog(params,prior=null,fetcher=fetch){
  })
  if(!response.ok||!response.headers.get('Content-Type')?.toLowerCase().startsWith('application/json'))
     throw new Error('Published catalog is not available yet.')
- return validatePublicCatalog(await response.json(),params.country,prior)
+ return validatePublicCatalog(await response.json(),params.country,prior,params.agent??null)
 }
