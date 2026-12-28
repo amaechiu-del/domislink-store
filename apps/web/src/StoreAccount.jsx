@@ -260,7 +260,7 @@ export default function StoreAccount({ clientId }) {
       </header>
       <h1>Store account</h1>
       <p role="status">{busy ? 'Working…' : message}</p>
-      {token && resellers && <StoreReseller busy={busy} run={run} read={read} sandboxCheckout={sandboxCheckout} finance={finance} policyOwner={policyOwner}/>}
+      {token && resellers && <StoreReseller busy={busy} run={run} read={read} sandboxCheckout={sandboxCheckout} finance={finance} policyOwner={policyOwner} publicCatalog={publicCatalog}/>}
       {token && resellers && referral && <p>Referral storefront: {referral} <button type="button" disabled={busy} onClick={()=>{sessionStorage.removeItem(storeReferralKey);setReferral(null);quoteAttempt.current=null}}>Remove referral</button></p>}
       {enrollmentToken && <section><h2>Join Webstore</h2><p>Connect your verified DomisLink account as a buyer. This does not create a merchant account or authorize payments.</p><button type="button" disabled={busy} onClick={()=>run(joinStore)}>Join Store</button><button type="button" disabled={busy} onClick={signOut}>Cancel</button></section>}
       {!token && !enrollmentToken && <button type="button" disabled={busy} onClick={() => run(() => beginStoreSignIn(clientId))}>Sign in with DomisLink</button>}

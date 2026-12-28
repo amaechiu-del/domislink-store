@@ -1,6 +1,7 @@
+import StoreResellerCuration from './StoreResellerCuration.jsx'
 import {useState} from 'react'
 import {validStoreReferral} from './store-session'
-export default function StoreReseller({busy,run,read,sandboxCheckout,finance,policyOwner}){
+export default function StoreReseller({busy,run,read,sandboxCheckout,finance,policyOwner,publicCatalog}){
  const [policy,setPolicy]=useState(null),[policyLoaded,setPolicyLoaded]=useState(false),[agentRate,setAgentRate]=useState(''),[platformRate,setPlatformRate]=useState(''),[ledger,setLedger]=useState(null)
  const [agent,setAgent]=useState(null),[slug,setSlug]=useState(''),[sales,setSales]=useState(null)
  async function load(){try{setAgent(await read('/v1/store/reseller-enrollment'))}catch(e){if(e.status!==404)throw e;setAgent(null)}}
@@ -21,6 +22,7 @@ export default function StoreReseller({busy,run,read,sandboxCheckout,finance,pol
  {!agent&&<form onSubmit={e=>{e.preventDefault();run(enroll)}}><label>Storefront name <input value={slug} maxLength={40} onChange={e=>setSlug(e.target.value)}/></label><button disabled={busy}>Apply</button></form>}
  {agent&&<p>Status: {agent.state}</p>}
  {agent?.state==='approved'&&<p>Share storefront: <a href={'/?'+new URLSearchParams({agent:agent.slug})+'#published'}>{new URL('/?'+new URLSearchParams({agent:agent.slug})+'#published',window.location.origin).href}</a></p>}
+ {agent?.state==='approved'&&publicCatalog&&<StoreResellerCuration busy={busy} run={run} read={read}/>}
  {agent?.state==='approved'&&sandboxCheckout&&<button disabled={busy} onClick={()=>run(async()=>setSales(await read('/v1/store/reseller-sales')))}>See verified sandbox sales</button>}
  {sales?.evidence==='sandbox_only'&&<ul>{sales.items.map(row=><li key={row.country_code+row.currency}>{row.country_code} · {row.currency} · {row.verified_sales} verified test sales</li>)}</ul>}
  </section>

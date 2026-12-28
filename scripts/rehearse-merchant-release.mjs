@@ -36,7 +36,8 @@ export const expectedMigrations = [
   "0026_public_catalog_visibility.sql",
   "0027_reseller_storefronts.sql",
   "0028_reseller_quote_attribution.sql",
-  "0029_reseller_financial_policy.sql"
+  "0029_reseller_financial_policy.sql",
+  "0030_reseller_curated_products.sql"
 ]
 export const expectedTables = [
   "central_pay_orders",

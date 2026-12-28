@@ -38,7 +38,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0024_catalog_discovery_metadata.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0025_order_quote_cancellation.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0026_public_catalog_visibility.sql', import.meta.url), 'utf8'))
-  for(const name of ['0027_reseller_storefronts.sql','0028_reseller_quote_attribution.sql','0029_reseller_financial_policy.sql']) sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'))
+  for(const name of ['0027_reseller_storefronts.sql','0028_reseller_quote_attribution.sql','0029_reseller_financial_policy.sql','0030_reseller_curated_products.sql']) sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),

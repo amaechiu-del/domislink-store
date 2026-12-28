@@ -75,7 +75,7 @@ export async function publicCatalogResponse(request,env){
    FROM store_catalog_submissions AS submission
    WHERE tenant_id=? AND country_code=? AND public_id>? AND public_visible=1 AND public_consent=1
    AND decision='approved' AND withdrawn_at IS NULL AND ${activeMerchant}
-   ${agent?`AND EXISTS (SELECT 1 FROM store_reseller_storefronts WHERE tenant_id=submission.tenant_id AND slug=? AND state='approved')`:''}
+   ${agent?`AND EXISTS (SELECT 1 FROM store_reseller_storefronts WHERE tenant_id=submission.tenant_id AND slug=? AND state='approved' AND (curated_public_ids IS NULL OR EXISTS(SELECT 1 FROM json_each(curated_public_ids) WHERE value=submission.public_id)))`:''}
    AND (?='' OR category=?) AND (?='' OR currency=?)
    AND (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(description),lower(?))>0)
    ORDER BY public_id LIMIT 26`).bind(env.STORE_TENANT_ID,country,after,...(agent?[agent]:[]),category,category,currency,currency,q,q,q).all()

@@ -1,7 +1,7 @@
 import {importMerchantDrafts} from './merchant-draft-import.mjs'
 import {draftImportBytes} from '../../../shared/store-draft-import.mjs'
 import {currentResellerPolicy,configureResellerPolicy,resellerLedger} from './reseller-finance.mjs'
-import {getReseller,enrollReseller,pendingResellers,decideReseller,validResellerSlug,resellerSales} from './reseller-storefronts.mjs'
+import {getReseller,enrollReseller,pendingResellers,decideReseller,validResellerSlug,resellerSales,readResellerCuration,saveResellerCuration} from './reseller-storefronts.mjs'
 import {setPublicConsent,listPublicReviewQueue,setPublicVisibility} from './public-catalog.mjs'
 import { isStoreCategory } from '../../../shared/store-categories.mjs'
 import {listSavedProducts,saveProduct,removeProduct} from './saved-products.mjs'
@@ -67,7 +67,7 @@ async function readStoreJson(request,limit=4096) {
 export function createPurchaseHandler({ db, pay, files, authenticate, sandboxCheckout = false, merchantAssets = false, publicCatalog=false, resellers=false, resellerFinance=false,resellerPolicyOwner=null, registry = async()=>({registry:'not_configured'}), communications=async()=>({communications:'not_configured'}) }) {
   return async function handlePurchase(request) {
     const url = new URL(request.url)
-    const reseller = /^(?:\/v1\/store\/)(reseller-enrollment|reseller-reviews|reseller-sales|reseller-policy|reseller-ledger)(?:\/([^/]+))?$/.exec(url.pathname)
+    const reseller = /^(?:\/v1\/store\/)(reseller-enrollment|reseller-reviews|reseller-sales|reseller-curation|reseller-policy|reseller-ledger)(?:\/([^/]+))?$/.exec(url.pathname)
     if(reseller && (!resellers || (reseller[1]!=='reseller-reviews' && reseller[2])))return reply(404)
     const route = /^\/v1\/store\/orders\/([^/]+)(?:\/(claim|checkout|download|receipt|delivery|fulfill|cancel))?$/.exec(url.pathname)
     const merchant = /^\/v1\/store\/merchants\/([^/]+)\/(draft-import|drafts|submissions|inventory|dashboard|assets|fulfillment|public-consent)(?:\/([^/]+))?$/.exec(url.pathname)
@@ -100,7 +100,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     if (action === 'assets' && merchant[3] && !/^[a-f0-9-]{36}$/.test(merchant[3])) return reply(400)
     if (action === 'inventory' && !merchant[3]) return reply(404)
     const allowed = {
-      'reseller-enrollment':['GET','POST'], 'reseller-sales':['GET'], 'reseller-policy':['GET','POST'],'reseller-ledger':['GET'], 'reseller-reviews':reseller?.[2]?['PUT']:['GET'],
+      'reseller-enrollment':['GET','POST'], 'reseller-sales':['GET'],'reseller-curation':['GET','PUT'], 'reseller-policy':['GET','POST'],'reseller-ledger':['GET'], 'reseller-reviews':reseller?.[2]?['PUT']:['GET'],
       'public-review':publicReview?.[1]?['PUT']:['GET'],'public-consent':['PUT'], 'saved-products':savedProducts?.[1]?['PUT','DELETE']:['GET'], preferences: ['GET','PUT'], claim: ['POST'], fulfill: ['POST'], cancel:['POST'], checkout: ['POST'], order: ['GET', 'PUT'], 'draft-import':['POST'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
       submissions: merchant?.[3] ? ['DELETE'] : ['GET', 'POST'],
       assets: merchant?.[3] ? ['PUT'] : ['GET'], 'asset-review': assetReview?.[1] ? ['GET','PUT'] : ['GET'],
@@ -226,6 +226,12 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         if(request.method==='GET')return json({policy:await currentResellerPolicy(db,identity)})
         const policy=await configureResellerPolicy(db,identity,await readStoreJson(request))
         return policy?json({policy}):reply(409)
+      }
+      if(action==='reseller-curation'){
+        if(!publicCatalog)return reply(404)
+        if(request.method==='GET'){const selection=await readResellerCuration(db,identity);return selection?json(selection):reply(404)}
+        const selection=await saveResellerCuration(db,identity,await readStoreJson(request))
+        return selection?json(selection):reply(409)
       }
       if(action==='reseller-sales'){
         if(!sandboxCheckout)return reply(404)

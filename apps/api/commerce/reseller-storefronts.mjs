@@ -52,3 +52,26 @@ export async function resellerSales(db,identity,finance=false){
  const policy=finance?await db.prepare('SELECT version FROM store_reseller_fee_policies WHERE tenant_id=? ORDER BY version DESC LIMIT 1').bind(identity.tenantId).first():null
  return {slug:own.slug,evidence:'sandbox_only',commission_configured:!!policy,items:results}
 }
+
+const publicId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const curationOutput='curated_public_ids,curation_revision'
+const curationView=row=>row?{public_ids:JSON.parse(row.curated_public_ids),revision:row.curation_revision}:null
+export async function readResellerCuration(db,identity){
+ return curationView(await db.prepare(`SELECT ${curationOutput} FROM store_reseller_storefronts
+ WHERE tenant_id=? AND agent_subject=? AND state='approved'`).bind(identity.tenantId,identity.buyerSubject).first())
+}
+export async function saveResellerCuration(db,identity,input){
+ const {public_ids,expected_revision}=input
+ if(Object.keys(input).length!==2||!Number.isSafeInteger(expected_revision)||expected_revision<0||expected_revision>=Number.MAX_SAFE_INTEGER||
+ (public_ids!==null&&(!Array.isArray(public_ids)||!public_ids.length||public_ids.length>20||
+  new Set(public_ids).size!==public_ids.length||public_ids.some(id=>typeof id!=='string'||!publicId.test(id)))))throw new Error('invalid_order')
+ const encoded=public_ids===null?null:JSON.stringify(public_ids)
+ return curationView(await db.prepare(`UPDATE store_reseller_storefronts AS agent
+ SET curated_public_ids=?,curation_revision=curation_revision+1
+ WHERE tenant_id=? AND agent_subject=? AND state='approved' AND curation_revision=?
+ AND NOT EXISTS(SELECT 1 FROM json_each(?) chosen WHERE NOT EXISTS(
+ SELECT 1 FROM store_catalog_submissions s WHERE s.tenant_id=agent.tenant_id AND s.public_id=chosen.value
+ AND s.public_visible=1 AND s.public_consent=1 AND s.decision='approved' AND s.withdrawn_at IS NULL
+ AND EXISTS(SELECT 1 FROM store_merchant_owners o WHERE o.tenant_id=s.tenant_id AND o.merchant_id=s.merchant_id AND o.active=1)))
+ RETURNING ${curationOutput}`).bind(encoded,identity.tenantId,identity.buyerSubject,expected_revision,encoded).first())
+}
