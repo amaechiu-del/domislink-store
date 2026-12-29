@@ -18,3 +18,5 @@
 .launch-card-footer{margin-top:auto;display:flex;flex-wrap:wrap;justify-content:space-between;gap:.45rem;font-size:.78rem;border-top:1px solid #d6d8cf;padding-top:.65rem}
 .launch-card-footer strong{color:#535343}
 @media(max-width:600px){.launch-hero-visual{padding:1rem}.launch-hero-shape{min-height:14rem;padding:1.2rem}.launch-account-link{white-space:normal;font-size:.8rem}}
+
+.launch-art-marketing{background:#813f55}.launch-art-church{background:#5a416c}.launch-art-customers{background:#185b63}.launch-art-cashflow{background:#3e5931}.launch-art-merchant{background:#73502b}

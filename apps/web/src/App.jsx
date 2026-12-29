@@ -46,9 +46,9 @@ export default function App(){
      <p>Browse independently approved merchant products and preview the first completed DomisLink business packs. Availability, prices and checkout are established only through approved services.</p>
      <a className="hero-link" href="#published">Browse published products <span aria-hidden="true">↘</span></a>
     </div>
-    <div className="launch-hero-visual" aria-label="Four categories of completed DomisLink business products">
+    <div className="launch-hero-visual" aria-label="Completed DomisLink launch collection">
      <div className="launch-hero-shape"><span>DOMISLINK</span><strong>Business essentials</strong><small>Launch collection preview</small>
-      <div className="launch-hero-tags"><span>Invoice & receipt</span><span>Bookkeeping</span><span>Business plan</span><span>Stock control</span></div>
+      <div className="launch-hero-tags"><span>Invoice & receipt</span><span>Bookkeeping</span><span>Business plan</span><span>Stock control</span><span>Marketing</span><span>Church administration</span></div>
      </div>
     </div>
    </section>
@@ -57,7 +57,7 @@ export default function App(){
     <div className="section-heading">
      <div><span className="eyebrow section-eyebrow">DOMISLINK LAUNCH COLLECTION</span>
       <h2>Completed packs, <em>not yet published.</em></h2>
-      <p>Four real digital product packs have been built and checked locally. Their prices, release approval and protected delivery are not yet established. This collection is not live stock and cannot be purchased or downloaded.</p>
+      <p>{launchCollection.length} real digital product packs have been built and checked locally. This preview does not display prices; release approval and hosted protected delivery remain pending. This collection is not live stock and cannot be purchased or downloaded.</p>
      </div>
      <div className="shop-controls"><label className="search-box"><span className="search-icon" aria-hidden="true">⌕</span><span className="visually-hidden">Search launch collection</span>
       <input type="search" placeholder="Find a pack or SKU…" value={search} onChange={event=>setSearch(event.target.value)}/>
