@@ -57,6 +57,7 @@ export async function storePilotReadiness(request,env){
     'SELECT tenant_id,submission_id,decision FROM store_catalog_submissions LIMIT 1',
     'SELECT tenant_id,submission_id,revision FROM store_merchant_asset_revisions LIMIT 1',
     'SELECT tenant_id,order_id FROM store_sandbox_checkout_sessions LIMIT 1',
+    'SELECT tenant_id,order_id,public_handoff_id FROM central_pay_orders LIMIT 1',
     'SELECT tenant_id,order_id,refunded_at FROM store_verified_purchases LIMIT 1',
     'SELECT tenant_id,order_id,revoked_at FROM store_purchase_entitlements LIMIT 1',
     'SELECT tenant_id,agent_subject,state FROM store_reseller_storefronts LIMIT 1',

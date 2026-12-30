@@ -1,3 +1,4 @@
+import {eligiblePublicSelection,publicSelectionArgs} from './public-product-handoff.mjs'
 import {isServiceCandidate} from '../../../shared/store-service-products.mjs'
 function authorizationUrl(value) {
   if (typeof value !== 'string') return null
@@ -23,7 +24,8 @@ const quoteStillAvailable = `orders.cancelled_at IS NULL AND EXISTS (
 export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSubject, verifiedEmail }) {
   const order = await db.prepare(`
     SELECT orders.sku, orders.product_id, orders.country_code, orders.idempotency_key,
-      orders.central_intent_id, orders.amount_minor, orders.currency, orders.cancelled_at
+      orders.central_intent_id, orders.amount_minor, orders.currency, orders.cancelled_at,
+      orders.public_handoff_id,orders.reseller_slug,orders.sandbox_submission_id,orders.sandbox_merchant_id
     FROM central_pay_orders AS orders
     WHERE orders.tenant_id = ? AND orders.order_id = ? AND orders.buyer_subject = ?
   `).bind(tenantId, orderId, buyerSubject).first()
@@ -31,6 +33,16 @@ export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSu
   if(isServiceCandidate(order.sku))throw new Error('service_checkout_unavailable')
   if(order.cancelled_at) throw new Error('order_cancelled')
 
+  const requirePublicHandoff=async()=>{
+    if(!order.public_handoff_id)return
+    const available=await db.prepare(`SELECT 1 FROM store_catalog
+      WHERE tenant_id=? AND sku=? AND country_code=? AND product_id=? AND enabled=1 AND amount_minor=? AND currency=?
+      AND sandbox_submission_id=? AND sandbox_merchant_id=? AND ${eligiblePublicSelection}`)
+      .bind(tenantId,order.sku,order.country_code,order.product_id,order.amount_minor,order.currency,order.sandbox_submission_id,order.sandbox_merchant_id,
+        ...publicSelectionArgs(order.public_handoff_id,order.reseller_slug,buyerSubject)).first()
+    if(!available)throw Error('checkout_unavailable')
+  }
+  await requirePublicHandoff()
   let intentId = order.central_intent_id
   if (!intentId) {
     if (typeof verifiedEmail !== 'string' || verifiedEmail.length > 254 ||
@@ -52,6 +64,7 @@ export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSu
         AND ${quoteStillAvailable}
     `).bind(tenantId, orderId, buyerSubject).first()
     if (!session) throw new Error('checkout_unavailable')
+    await requirePublicHandoff()
     const result = await pay.checkout({
       product_id: order.product_id,
       country_code: order.country_code,
@@ -88,6 +101,7 @@ export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSu
   if (payment?.id !== intentId || payment.amount_minor !== order.amount_minor ||
       payment.currency !== order.currency) throw new Error('checkout_price_mismatch')
   if (payment.status !== 'pending') return { status: 'check_order' }
+  await requirePublicHandoff()
 
   const session = await db.prepare(`
     SELECT checkout_url FROM store_sandbox_checkout_sessions WHERE tenant_id = ? AND order_id = ?

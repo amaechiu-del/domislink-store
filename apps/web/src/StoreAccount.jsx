@@ -132,7 +132,7 @@ export default function StoreAccount({ clientId }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sku, country_code: quoteCountry,...(agent?{reseller_slug:agent}:{}),...(publicId?{public_id:publicId}:{}) }),
     })
-    if((data.reseller_slug??null)!==agent)throw new Error('Referral quote could not be verified.')
+    if((data.reseller_slug??null)!==agent||(data.public_id??null)!==publicId)throw new Error('Referral or shared product quote could not be verified.')
     const result=validateOrderQuote(data,{id,sku,country:quoteCountry,listing})
     setOrder(result.order)
     if(result.priceChanged)setMessage('The price changed since you viewed this product. Review the new quote before continuing.')

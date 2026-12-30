@@ -38,7 +38,7 @@ function fixture(t) {
   sql.exec(readFileSync(new URL('../migrations/0024_catalog_discovery_metadata.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0025_order_quote_cancellation.sql', import.meta.url), 'utf8'))
   sql.exec(readFileSync(new URL('../migrations/0026_public_catalog_visibility.sql', import.meta.url), 'utf8'))
-  for(const name of ['0027_reseller_storefronts.sql','0028_reseller_quote_attribution.sql','0029_reseller_financial_policy.sql','0030_reseller_curated_products.sql']) sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'))
+  for(const name of ['0027_reseller_storefronts.sql','0028_reseller_quote_attribution.sql','0029_reseller_financial_policy.sql','0030_reseller_curated_products.sql','0031_public_handoff_quote_snapshot.sql']) sql.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'))
   sql.exec(`INSERT INTO store_catalog (tenant_id, sku, product_id, country_code, amount_minor, currency, enabled) VALUES
     ('tenant-a', 'demo', 'pay-product-a', 'NG', 2500, 'NGN', 1),
     ('tenant-a', 'disabled', 'pay-product-b', 'NG', 3000, 'NGN', 0),
@@ -1684,7 +1684,33 @@ test('public product handoff uses exact reviewed file listing and atomically rec
  assert.equal((await call(order,'buyer-a','PUT',quote)).status,404)
  sql.exec("UPDATE store_reseller_storefronts SET curated_public_ids=NULL WHERE agent_subject='agent-a'")
  const actual=await call(order,'buyer-a','PUT',quote)
- assert.equal(actual.status,200);assert.equal((await actual.json()).reseller_slug,'fixture-agent')
+ assert.equal(actual.status,200);const q=await actual.json()
+ assert.equal(q.reseller_slug,'fixture-agent');assert.equal(q.public_id,id)
+ assert.equal((await call(order,'buyer-a','PUT',{sku,country_code:'NG',reseller_slug:'fixture-agent'})).status,409)
+ assert.throws(()=>sql.exec("UPDATE central_pay_orders SET public_handoff_id=NULL"),/immutable public handoff/)
+ const context={tenantId:'tenant-a',orderId:q.order_id,buyerSubject:'buyer-a',verifiedEmail:'fixture@example.invalid'}
+ let starts=0,statusReads=0
+ const withdraw=()=>sql.prepare("UPDATE store_catalog_submissions SET public_consent=0,public_visible=0 WHERE public_id=?").run(id)
+ const makeVisible=()=>sql.prepare("UPDATE store_catalog_submissions SET public_consent=1,public_visible=1 WHERE public_id=?").run(id)
+ const pay={
+  async checkout(){starts++;withdraw();return {intent_id:'fixture-handoff-intent',authorization_url:'https://checkout.paystack.com/fixture'}},
+  async paymentStatus(){statusReads++;return {payment:{id:'fixture-handoff-intent',status:'pending',amount_minor:2500,currency:'NGN'}}}
+ }
+ withdraw()
+ await assert.rejects(startSandboxCheckout(db,pay,context),/checkout_unavailable/)
+ assert.equal(starts,0);assert.equal(statusReads,0)
+ makeVisible()
+ // Merchant consent changes during provider response; never return the URL.
+ await assert.rejects(startSandboxCheckout(db,pay,context),/checkout_unavailable/)
+ assert.equal(starts,1);assert.equal(statusReads,1)
+ await assert.rejects(startSandboxCheckout(db,pay,context),/checkout_unavailable/)
+ assert.equal(starts,1);assert.equal(statusReads,1)
+ makeVisible()
+ assert.equal((await startSandboxCheckout(db,pay,context)).status,'redirect_ready')
+ assert.equal(starts,1)
+ sql.exec("UPDATE store_reseller_storefronts SET state='suspended' WHERE agent_subject='agent-a'")
+ await assert.rejects(startSandboxCheckout(db,pay,context),/checkout_unavailable/)
+ sql.exec("UPDATE store_reseller_storefronts SET state='approved' WHERE agent_subject='agent-a'")
  assert.equal(sql.prepare('SELECT COUNT(*) n FROM central_pay_orders').get().n,1)
  sql.prepare("UPDATE store_catalog_submissions SET public_consent=0,public_visible=0 WHERE public_id=?").run(id)
  assert.equal((await call(link)).status,404)

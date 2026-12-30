@@ -22,7 +22,7 @@ test('pilot endpoint is opt-in, sandbox only, reads no private objects and expos
  assert.equal(reads,0);assert.equal(heads,0)
  const result=await call();assert.equal(result.status,200);assert.equal(result.headers.get('Cache-Control'),'no-store')
  assert.deepEqual(await result.json(),{status:'ready',scope:'pilot_configuration_read_only',hosted_signin_verified:false,payment_verified:false,private_delivery_verified:false})
- assert.equal(reads,10);assert.equal(heads,1)
+ assert.equal(reads,11);assert.equal(heads,1)
  assert.equal((await call({STORE_DOWNLOADS:{...storage,head:async()=>{throw Error('private failure')}}})).status,503)
  assert.equal((await call({STORE_DB:{prepare(){throw Error('missing migration')}}})).status,503)
  assert.throws(()=>createStagingConfig({...input,enableResellerFinance:false},'/tmp/fixture'))

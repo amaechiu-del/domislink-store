@@ -34,3 +34,23 @@ Migration 0023 adds buyer-only saved products scoped to market and tenant. Liste
 
 ### Restore the existing Pages preview from GitHub
 Review validation now includes a guarded optional preview upload job. On the existing repository, set Actions repository secret `STORE_PAGES_PREVIEW_TOKEN` to the scoped Pages Edit API token (never paste a value into chat), and Actions repository variable `STORE_PREVIEW_UPLOAD_ENABLED=true` only when preview publishing is intended. The next review-branch push triggers the validation then upload. The job refuses any repository, ref, account or existing project other than the exact approved Store review target; it also requires project production branch main. The static build leaves account login and checkout unconfigured. It validates the exact successful preview deployment and checks live HTML, bundled JS/CSS, manifest, worker and icon bytes against the tested artifact. It does not upload production or apply D1 migrations. A missing secret, wrong project, or unverified live artifact fails explicitly.
+
+
+### Review restore and handoff checkout gate
+
+The review branch contains the application workspaces missing from the current
+main tree. A draft PR can be validated without merging; neither PR CI nor this
+review candidate authorizes production restoration. Existing Pages root must
+be repository root, build command npm run build, output apps/web/dist, and
+review branch explicitly allowed. Keep main as production and do not redirect
+its project settings to the review branch.
+
+Migration 0031 adds an immutable nullable public product handoff ID to new
+quotes, without guessing historical origins. A handoff quote must still match
+its public consent, merchant, exact catalog, approved file and referring agent
+curation before starting checkout or returning a pending provider URL. The
+existing local order and payment reconciliation remains for historical payments;
+an already issued external URL is not silently revoked by a later Store update.
+Apply the migration only to an independently authorized isolated Store staging
+database after local reconciliation. Once handoff quotes exist, do not roll
+back to code that ignores the handoff guard; disable checkout on recovery.

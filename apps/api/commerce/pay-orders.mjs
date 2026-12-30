@@ -18,12 +18,12 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
   // Snapshot the configured price and persist the key before any call to Pay.
   await db.prepare(`
     INSERT INTO central_pay_orders (
-      tenant_id, order_id, sku, product_id, country_code, idempotency_key, amount_minor, currency, buyer_subject, sandbox_submission_id, sandbox_merchant_id, sandbox_asset_revision, reseller_subject, reseller_slug,reseller_policy_version
+      tenant_id, order_id, sku, product_id, country_code, idempotency_key, amount_minor, currency, buyer_subject, sandbox_submission_id, sandbox_merchant_id, sandbox_asset_revision, reseller_subject, reseller_slug,reseller_policy_version,public_handoff_id
     )
     SELECT tenant_id, ?, sku, product_id, country_code, ?, amount_minor, currency, ?, sandbox_submission_id, sandbox_merchant_id,
       (SELECT MAX(revision) FROM store_merchant_asset_revisions AS asset WHERE asset.tenant_id=store_catalog.tenant_id
         AND asset.merchant_id=store_catalog.sandbox_merchant_id AND asset.submission_id=store_catalog.sandbox_submission_id
-        AND asset.decision='approved'), agent.agent_subject, agent.slug, CASE WHEN ?=1 AND agent.agent_subject IS NOT NULL AND sandbox_merchant_id IS NOT NULL THEN (SELECT MAX(version) FROM store_reseller_fee_policies WHERE tenant_id=store_catalog.tenant_id) END
+        AND asset.decision='approved'), agent.agent_subject, agent.slug, CASE WHEN ?=1 AND agent.agent_subject IS NOT NULL AND sandbox_merchant_id IS NOT NULL THEN (SELECT MAX(version) FROM store_reseller_fee_policies WHERE tenant_id=store_catalog.tenant_id) END, ?
     FROM store_catalog
     LEFT JOIN (SELECT a.tenant_id AS agent_tenant,a.agent_subject,a.slug FROM store_reseller_storefronts a
       JOIN store_buyer_memberships m ON m.tenant_id=a.tenant_id AND m.buyer_subject=a.agent_subject AND m.active=1
@@ -32,26 +32,27 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
       AND (?=0 OR agent.agent_subject IS NULL OR (sandbox_merchant_id IS NOT NULL AND EXISTS (SELECT 1 FROM store_reseller_fee_policies p WHERE p.tenant_id=store_catalog.tenant_id)))
       AND (? IS NULL OR ${eligiblePublicSelection})
     ON CONFLICT (tenant_id, order_id) DO NOTHING
-  `).bind(orderId, crypto.randomUUID(), buyerSubject, Number(sandboxCheckout&&resellerFinance),resellerSlug,buyerSubject, tenantId, sku, countryCode, Number(sandboxCheckout),resellerSlug,Number(sandboxCheckout&&resellerFinance),publicId,...publicSelectionArgs(publicId,resellerSlug,buyerSubject)).run()
+  `).bind(orderId, crypto.randomUUID(), buyerSubject, Number(sandboxCheckout&&resellerFinance),publicId,resellerSlug,buyerSubject, tenantId, sku, countryCode, Number(sandboxCheckout),resellerSlug,Number(sandboxCheckout&&resellerFinance),publicId,...publicSelectionArgs(publicId,resellerSlug,buyerSubject)).run()
 
   const order = await db.prepare(`
-    SELECT order_id, sku, country_code, amount_minor, currency, buyer_subject, cancelled_at,reseller_slug
+    SELECT order_id, sku, country_code, amount_minor, currency, buyer_subject, cancelled_at,reseller_slug,public_handoff_id
     FROM central_pay_orders
     WHERE tenant_id = ? AND order_id = ?
   `).bind(tenantId, orderId).first()
 
   if (!order) throw new Error('product_unavailable')
+  if(order.public_handoff_id!==publicId)throw Error('order_conflict')
   if(publicId!==null){
     const current=await db.prepare(`SELECT 1 FROM store_catalog WHERE tenant_id=? AND sku=? AND country_code=? AND enabled=1 AND ${eligiblePublicSelection}
       AND EXISTS(SELECT 1 FROM central_pay_orders o WHERE o.tenant_id=store_catalog.tenant_id AND o.order_id=? AND o.buyer_subject=? AND o.sandbox_submission_id=store_catalog.sandbox_submission_id AND o.sandbox_merchant_id=store_catalog.sandbox_merchant_id AND o.product_id=store_catalog.product_id AND o.amount_minor=store_catalog.amount_minor AND o.currency=store_catalog.currency)`).bind(tenantId,sku,countryCode,...publicSelectionArgs(publicId,resellerSlug,buyerSubject),orderId,buyerSubject).first()
     if(!current)throw Error('product_unavailable')
   }
-  const { buyer_subject, cancelled_at, reseller_slug, ...quote } = order
+  const { buyer_subject, cancelled_at, reseller_slug,public_handoff_id, ...quote } = order
   if (buyer_subject !== buyerSubject || order.sku !== sku || order.country_code !== countryCode || reseller_slug !== resellerSlug) {
     throw new Error('order_conflict')
   }
   if(cancelled_at) throw new Error('order_cancelled')
-  return {...quote,...(reseller_slug?{reseller_slug}:{})}
+  return {...quote,...(reseller_slug?{reseller_slug}:{}),...(public_handoff_id?{public_id:public_handoff_id}:{})}
 }
 
 // Reconcile through the server-side Pay SDK using the authenticated tenant.
