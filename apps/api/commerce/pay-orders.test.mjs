@@ -1431,6 +1431,7 @@ test('agent sales evidence counts only matching verified unrefunded sandbox orde
 test('sandbox policy version is owner-configured, immutable, exact at max safe gross and reconciled after refund',async t=>{
  const {db,sql}=fixture(t)
  const {configureResellerPolicy,resellerLedger}=await import('./reseller-finance.mjs')
+ const {reconciliationCsv}=await import('../../../shared/store-reconciliation-export.mjs')
  const owner={tenantId:'tenant-a',buyerSubject:'owner-a'}, agent={tenantId:'tenant-a',buyerSubject:'agent-a'}
  sql.exec(`INSERT INTO store_buyer_memberships VALUES('tenant-a','agent-a',1);
  INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state) VALUES('tenant-a','agent-a','agent-a','approved');
@@ -1459,7 +1460,34 @@ test('sandbox policy version is owner-configured, immutable, exact at max safe g
  assert.equal(Object.hasOwn(view.items[0],'buyer_subject'),false)
  assert.equal((await resellerLedger(db,{tenantId:'tenant-b',buyerSubject:'agent-a'},false,'')).items.length,0)
  assert.equal((await resellerLedger(db,owner,true,'')).items[0].gross_minor,row.gross_minor)
+ const auth=async token=>({tenantId:token==='foreign'?'tenant-b':'tenant-a',buyerSubject:token==='foreign'?'agent-a':token})
+ const opts={db,authenticate:auth,resellers:true,resellerFinance:true,resellerPolicyOwner:'owner-a',sandboxCheckout:true}
+ const endpoint='https://store.example/v1/store/reseller-reconciliation'
+ const call=(token,extra='',overrides={})=>createPurchaseHandler({...opts,...overrides})(new Request(endpoint+extra,{headers:{Authorization:'Bearer '+token}}))
+ assert.equal((await call('agent-a','',{sandboxCheckout:false})).status,404)
+ assert.equal((await call('agent-a','',{resellerFinance:false})).status,404)
+ for(const actor of ['other','foreign'])assert.equal((await call(actor)).status,404)
+ assert.equal((await call('owner-a','?after=order-1')).status,400)
+ const ownerReport=await (await call('owner-a')).json()
+ assert.equal(ownerReport.scope,'tenant_owner')
+ const reportRow=ownerReport.items[0]
+ assert.equal(reportRow.allocated_gross_minor,'9007199254740991')
+ assert.equal(BigInt(reportRow.allocated_agent_minor)+BigInt(reportRow.allocated_platform_minor)+BigInt(reportRow.allocated_merchant_minor),BigInt(reportRow.allocated_gross_minor))
+ assert.equal(reportRow.reversed_orders,0)
+ const agentReport=await (await call('agent-a')).json()
+ assert.deepEqual(agentReport.items,[{currency:'NGN',allocated_orders:1,reversed_orders:0,allocated_agent_minor:String(row.agent_minor),reversed_agent_minor:'0'}])
+ const csv=reconciliationCsv(agentReport)
+ assert.match(csv,/sandbox_only,approved_agent,NGN,1,0,/)
+ assert.doesNotMatch(csv,/gross|platform|merchant|buyer|order-1/)
+ assert.match(reconciliationCsv(ownerReport),/allocated_gross_minor/)
  sql.exec("UPDATE store_verified_purchases SET refunded_at=CURRENT_TIMESTAMP")
+ const reverse=(await (await call('owner-a')).json()).items[0]
+ assert.equal(reverse.allocated_gross_minor,'0');assert.equal(reverse.reversed_gross_minor,'9007199254740991')
+ assert.equal(reverse.allocated_orders,0);assert.equal(reverse.reversed_orders,1)
+ sql.exec("UPDATE store_reseller_storefronts SET state='suspended' WHERE agent_subject='agent-a'")
+ assert.equal((await call('agent-a')).status,404)
+ assert.equal((await (await call('owner-a')).json()).items[0].reversed_orders,1)
+ sql.exec("UPDATE store_reseller_storefronts SET state='approved' WHERE agent_subject='agent-a'")
  assert.equal((await resellerLedger(db,agent,false,'')).items[0].state,'reversed')
  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM store_reseller_allocations').get().n,1)
 })

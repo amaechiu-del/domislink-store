@@ -28,7 +28,7 @@ test('public preview preserves published catalog and account link, never renders
 test('agent controls require refreshed enrollment and clear stale sandbox evidence before a status check',()=>{
  const source=readFileSync(new URL('../apps/web/src/StoreReseller.jsx',import.meta.url),'utf8')
  assert.match(source,/setAgent\(null\);setStatusChecked\(false\);setSales\(null\)/)
- assert.match(source,/if\(!policyOwner\)setLedger\(null\)/)
+ assert.match(source,/if\(!policyOwner\)\{setLedger\(null\);setReport\(null\)\}/)
  assert.match(source,/statusChecked&&!agent&&<form/)
  assert.match(source,/agent\?\.state==='approved'&&sales\?\.evidence==='sandbox_only'/)
 })
