@@ -13,3 +13,14 @@ const candidates=Object.freeze({
 })
 export const serviceSkus=Object.freeze(Object.keys(candidates))
 export const serviceName=sku=>Object.hasOwn(candidates,sku)?candidates[sku]:null
+
+// Case variants are blocked from generic commerce too; only canonical SKU
+// evidence is classified by serviceName. No aliases can imply app identity.
+export const isServiceCandidate=sku=>typeof sku==='string'&&!!serviceName(sku.toUpperCase())
+export const serviceHandoffChecks=Object.freeze([
+ 'Exact target application and registered OneLink client, eligible workspace and authenticated SSO subject',
+ 'Approved target-app tariff, merchant, amount, currency and unit; no generic Store product intent',
+ 'Target-app lifecycle order bound to the same entitlement, intent and workspace',
+ 'Verified matching success event and durable idempotent fulfilment',
+ 'Paid-only application access independently verified, including full and partial refund/reversal behaviour'
+])

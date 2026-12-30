@@ -1,3 +1,4 @@
+import {isServiceCandidate,serviceHandoffChecks} from '../../../shared/store-service-products.mjs'
 import {selectManifestAsset,confirmManifestFile,maxAssetManifestBytes} from '../../../shared/store-asset-manifest.mjs'
 import StoreResellerReview from './StoreResellerReview.jsx'
 import StoreDraftImport from './StoreDraftImport.jsx'
@@ -184,7 +185,8 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets, p
               await load('submissions')
             })}>{item.public_consent===1?'Withdraw public consent':'Allow public display of product details and price'}</button>
           </div>}
-          {merchantAssets && item.decision==='approved' && !item.withdrawn_at &&
+          {isServiceCandidate(item.sku)&&<p>App-service handoff pending. Generic file upload, public listing and Store checkout cannot establish paid app access.</p>}
+          {merchantAssets && !isServiceCandidate(item.sku) && item.decision==='approved' && !item.withdrawn_at &&
             <div><button disabled={busy} onClick={()=>run(()=>loadAssetStatus(item))}>Check file revision</button>
             {assetStatus[item.submission_id]&&<p>{assetStatus[item.submission_id].latest?('Revision '+assetStatus[item.submission_id].latest.revision+' · '+assetStatus[item.submission_id].latest.decision):'No file uploaded'}</p>}
             {assetStatus[item.submission_id]&&assetStatus[item.submission_id].latest?.decision!=='pending'&&<form onSubmit={event=>{event.preventDefault();run(()=>upload(event,item))}}>
@@ -249,6 +251,7 @@ function SandboxCatalogReview({ busy, run, read }) {
           {item.description && <p>{item.description}</p>}
           <span>{{
             merchant_suspended: 'Merchant access is suspended or unavailable.',
+            service_contract_required:'App-service checkout and publication blocked: target-app lifecycle proof required.',
             match_required: 'Match a verified Pay sandbox product first.',
             pay_product_unavailable: 'Pay product unavailable.',
             price_mismatch: 'Pay price or currency does not match.',
@@ -256,7 +259,7 @@ function SandboxCatalogReview({ busy, run, read }) {
             sku_conflict: 'This SKU is already occupied.',
             ready: 'Ready for sandbox publication.',
           }[item.publication_readiness] ?? 'Readiness unverified.'}</span>
-          <form onSubmit={event => {
+          {item.publication_readiness==='service_contract_required'?<ul>{serviceHandoffChecks.map(check=><li key={check}>{check}</li>)}</ul>:<form onSubmit={event => {
             event.preventDefault()
             const product_id = String(new FormData(event.currentTarget).get('product_id')).trim()
             run(() => update(item, 'pay-match', { product_id }))
@@ -264,7 +267,7 @@ function SandboxCatalogReview({ busy, run, read }) {
             <label>Pay product ID <input name="product_id" required maxLength={128}
               defaultValue={item.matched_product_id ?? ''} disabled={busy} /></label>
             <button disabled={busy}>Match Pay product</button>
-          </form>
+          </form>}
           {item.publication_readiness === 'ready' && item.visibility !== 'published' &&
             <button disabled={busy} onClick={() => run(() => update(item, 'sandbox-publish'))}>
               {item.visibility === 'paused' ? 'Restore sandbox listing' : 'Publish to sandbox'}
@@ -479,7 +482,7 @@ function PublicCatalogReviewer({busy,run,read}){
   {page&&<ul>{page.items.map(item=><li key={item.submission_id}>
    <span>{item.title} · {item.country_code} · {item.currency} {item.amount_minor} minor units</span>
    <span>{storeCategories[item.category]??item.category}</span>{item.description&&<p>{item.description}</p>}
-   <button disabled={busy} onClick={()=>run(()=>change(item))}>{item.public_visible===1?'Remove from public display':'Publish reviewed product'}</button>
+   {isServiceCandidate(item.sku)&&item.public_visible!==1?<p>App-service publication blocked pending verified lifecycle contract.</p>:<button disabled={busy} onClick={()=>run(()=>change(item))}>{item.public_visible===1?'Remove from public display':'Publish reviewed product'}</button>}
   </li>)}</ul>}
   {page&&!page.items.length&&<p>No consented, approved products.</p>}
   {page?.next_cursor&&<button disabled={busy} onClick={()=>run(()=>load(page.next_cursor))}>More publications</button>}

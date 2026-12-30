@@ -1,3 +1,4 @@
+import {isServiceCandidate} from '../../../shared/store-service-products.mjs'
 function authorizationUrl(value) {
   if (typeof value !== 'string') return null
   try {
@@ -21,12 +22,13 @@ const quoteStillAvailable = `orders.cancelled_at IS NULL AND EXISTS (
 
 export async function startSandboxCheckout(db, pay, { tenantId, orderId, buyerSubject, verifiedEmail }) {
   const order = await db.prepare(`
-    SELECT orders.product_id, orders.country_code, orders.idempotency_key,
+    SELECT orders.sku, orders.product_id, orders.country_code, orders.idempotency_key,
       orders.central_intent_id, orders.amount_minor, orders.currency, orders.cancelled_at
     FROM central_pay_orders AS orders
     WHERE orders.tenant_id = ? AND orders.order_id = ? AND orders.buyer_subject = ?
   `).bind(tenantId, orderId, buyerSubject).first()
   if (!order) throw new Error('download_unavailable')
+  if(isServiceCandidate(order.sku))throw new Error('service_checkout_unavailable')
   if(order.cancelled_at) throw new Error('order_cancelled')
 
   let intentId = order.central_intent_id

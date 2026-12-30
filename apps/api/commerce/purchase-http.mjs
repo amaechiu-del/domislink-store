@@ -405,6 +405,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         case 'order_cancelled':
         case 'checkout_already_started':
         case 'checkout_unavailable':
+        case 'service_checkout_unavailable':
         case 'application_conflict':
         case 'draft_import_conflict':
         case 'order_conflict':

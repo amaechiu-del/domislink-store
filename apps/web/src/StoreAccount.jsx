@@ -1,3 +1,4 @@
+import {isServiceCandidate} from '../../../shared/store-service-products.mjs'
 import StoreReseller from './StoreReseller.jsx'
 import { storeCategories } from '../../../shared/store-categories.mjs'
 import StoreBrand from './StoreBrand.jsx'
@@ -280,7 +281,7 @@ export default function StoreAccount({ clientId }) {
                 <li key={item.sku}><span>{item.title ?? item.sku} · {money(item)}</span>
                   <span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>
                   {item.description && <p>{item.description}</p>}
-                  <button disabled={busy} onClick={() => run(() => quote(item.sku))}>Get quote</button>
+                  {isServiceCandidate(item.sku)?<p>App access pending target-service verification. No checkout.</p>:<button disabled={busy} onClick={() => run(() => quote(item.sku))}>Get quote</button>}
                   <button disabled={busy} onClick={()=>run(()=>changeSaved(item.sku,'PUT'))}>Save product</button>
                 </li>
               ))}</ul>
@@ -292,7 +293,7 @@ export default function StoreAccount({ clientId }) {
             <button disabled={busy} onClick={()=>run(()=>loadSaved())}>Load saved products</button>
             {saved && <ul>{saved.items.map(item=><li key={item.sku}>
               <span>{item.available===1?(item.title??item.sku)+' · '+money(item):item.sku+' · Currently unavailable'}</span>
-              {item.available===1 && <><span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>{item.description && <p>{item.description}</p>}<button disabled={busy} onClick={()=>run(()=>quote(item.sku,saved))}>Get quote</button></>}
+              {item.available===1 && <><span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>{item.description && <p>{item.description}</p>}{isServiceCandidate(item.sku)?<p>App access pending target-service verification. No checkout.</p>:<button disabled={busy} onClick={()=>run(()=>quote(item.sku,saved))}>Get quote</button>}</>}
               <button disabled={busy} onClick={()=>run(()=>changeSaved(item.sku,'DELETE'))}>Remove</button>
             </li>)}</ul>}
             {saved && !saved.items.length && <p>No products saved in this country.</p>}
@@ -318,7 +319,7 @@ export default function StoreAccount({ clientId }) {
               <>
                 <p>{order.sku} · {money(order)} · {orderStates[order.status]}</p>
                 <p>Order ID <code>{order.order_id}</code></p>
-                {import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' && sandboxCheckout && order.status !== 'verified' && order.status !== 'refunded' && order.status !== 'cancelled' &&
+                {import.meta.env.VITE_STORE_SANDBOX_CHECKOUT === 'true' && sandboxCheckout && !isServiceCandidate(order.sku) && order.status !== 'verified' && order.status !== 'refunded' && order.status !== 'cancelled' &&
                   <div>
                     <p id="sandbox-checkout-fee-note">The order price above excludes any processing fee. Paystack shows the final total before you confirm. Use a test card only.</p>
                     <button disabled={busy} aria-describedby="sandbox-checkout-fee-note" onClick={() => run(startCheckout)}>Start sandbox checkout</button>

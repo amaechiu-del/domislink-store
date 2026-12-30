@@ -1,3 +1,5 @@
+import {serviceSkus} from '../../../shared/store-service-products.mjs'
+const serviceMarks=serviceSkus.map(()=>'?').join(',')
 import {validResellerSlug} from './reseller-storefronts.mjs'
 import {isStoreCategory} from '../../../shared/store-categories.mjs'
 import {merchantIdentifier} from './merchant-identifiers.mjs'
@@ -43,9 +45,10 @@ export function setPublicVisibility(db,identity,submissionId,input){
   WHERE tenant_id=? AND merchant_id=? AND submission_id=? AND public_revision=?
     AND decision='approved' AND withdrawn_at IS NULL AND public_consent=1 AND public_visible<>?
     AND (?=0 OR ${activeMerchant}) AND ${reviewerAccess}
+    AND (?=0 OR UPPER(submission.sku) NOT IN (${serviceMarks}))
   RETURNING ${output}`)
  .bind(visible,visible,crypto.randomUUID(),identity.buyerSubject,identity.tenantId,merchant_id,submissionId,
-   expected_revision,visible,visible,identity.buyerSubject,identity.buyerSubject).first()
+   expected_revision,visible,visible,identity.buyerSubject,identity.buyerSubject,visible,...serviceSkus).first()
 }
 
 // Public discovery has one configured tenant, not a tenant chosen by the browser.
@@ -75,10 +78,11 @@ export async function publicCatalogResponse(request,env){
    FROM store_catalog_submissions AS submission
    WHERE tenant_id=? AND country_code=? AND public_id>? AND public_visible=1 AND public_consent=1
    AND decision='approved' AND withdrawn_at IS NULL AND ${activeMerchant}
+   AND UPPER(submission.sku) NOT IN (${serviceMarks})
    ${agent?`AND EXISTS (SELECT 1 FROM store_reseller_storefronts WHERE tenant_id=submission.tenant_id AND slug=? AND state='approved' AND (curated_public_ids IS NULL OR EXISTS(SELECT 1 FROM json_each(curated_public_ids) WHERE value=submission.public_id)))`:''}
    AND (?='' OR category=?) AND (?='' OR currency=?)
    AND (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(description),lower(?))>0)
-   ORDER BY public_id LIMIT 26`).bind(env.STORE_TENANT_ID,country,after,...(agent?[agent]:[]),category,category,currency,currency,q,q,q).all()
+   ORDER BY public_id LIMIT 26`).bind(env.STORE_TENANT_ID,country,after,...serviceSkus,...(agent?[agent]:[]),category,category,currency,currency,q,q,q).all()
   const items=results.slice(0,25)
   return reply(200,{country_code:country,items,next_cursor:results.length>25?items.at(-1).public_id:null,checkout_enabled:false,...(agent?{agent_slug:agent}:{})})
  }catch{return reply(503)}

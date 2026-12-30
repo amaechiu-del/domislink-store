@@ -11,12 +11,12 @@ test('reseller approval is tenant scoped, cannot self-approve, and suspension re
  sqlite.exec(readFileSync(new URL('../migrations/0030_reseller_curated_products.sql',import.meta.url),'utf8'))
  sqlite.exec(`CREATE TABLE store_catalog_reviewers (tenant_id, buyer_subject, active);
  INSERT INTO store_catalog_reviewers VALUES ('a','reviewer',1),('a','self',1),('b','other',1);
- CREATE TABLE store_catalog_submissions(tenant_id,merchant_id,country_code,public_id,title,category,description,amount_minor,currency,public_visible,public_consent,decision,withdrawn_at);
+ CREATE TABLE store_catalog_submissions(tenant_id,merchant_id,country_code,public_id,title,category,description,amount_minor,currency,public_visible,public_consent,decision,withdrawn_at,sku);
  CREATE TABLE store_merchant_owners(tenant_id,merchant_id,active);
  INSERT INTO store_merchant_owners VALUES ('a','merchant',1),('b','merchant',1);
- INSERT INTO store_catalog_submissions VALUES ('a','merchant','NG','00000000-0000-4000-8000-000000000001','Public guide','books','Test',1000,'NGN',1,1,'approved',NULL),
- ('a','merchant','NG','00000000-0000-4000-8000-000000000002','Private guide','books','Test',1000,'NGN',1,0,'approved',NULL),
- ('b','merchant','NG','00000000-0000-4000-8000-000000000003','Other tenant','books','Test',1000,'NGN',1,1,'approved',NULL),('a','merchant','NG','00000000-0000-4000-8000-000000000004','Another guide','books','Test',3000,'NGN',1,1,'approved',NULL);`)
+ INSERT INTO store_catalog_submissions VALUES ('a','merchant','NG','00000000-0000-4000-8000-000000000001','Public guide','books','Test',1000,'NGN',1,1,'approved',NULL,'guide'),
+ ('a','merchant','NG','00000000-0000-4000-8000-000000000002','Private guide','books','Test',1000,'NGN',1,0,'approved',NULL,'guide'),
+ ('b','merchant','NG','00000000-0000-4000-8000-000000000003','Other tenant','books','Test',1000,'NGN',1,1,'approved',NULL,'guide'),('a','merchant','NG','00000000-0000-4000-8000-000000000004','Another guide','books','Test',3000,'NGN',1,1,'approved',NULL,'guide');`)
  const db={prepare:sql=>({bind:(...params)=>({first:()=>sqlite.prepare(sql).get(...params),all:()=>({results:sqlite.prepare(sql).all(...params)})})})}
  const agent={tenantId:'a',buyerSubject:'self'}, reviewer={tenantId:'a',buyerSubject:'reviewer'}
  const req=new Request('https://example.invalid/v1/store/public-catalog?country=NG&agent=lagos-agent')

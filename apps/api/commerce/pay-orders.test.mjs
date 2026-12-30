@@ -1562,18 +1562,43 @@ test('named service purchases stay sandbox provisioning-pending and cannot obtai
  sql.prepare("INSERT INTO store_catalog_submissions(tenant_id,merchant_id,submission_id,sku,country_code,title,amount_minor,currency,decision) VALUES('tenant-a','merchant-service',?,?,'NG','Fixture app service',2500,'NGN','approved')").run(submission,sku)
  sql.prepare("UPDATE store_catalog SET sandbox_merchant_id='merchant-service',sandbox_submission_id=? WHERE sku=?").run(submission,sku)
  const ctx={...request,sku,orderId:order}
- await assert.rejects(createPayOrder(db,ctx),/product_unavailable/)
- await createPayOrder(db,{...ctx,sandboxCheckout:true})
+ await assert.rejects(createPayOrder(db,ctx),/service_checkout_unavailable/)
+ await assert.rejects(createPayOrder(db,{...ctx,sandboxCheckout:true}),/service_checkout_unavailable/)
+ await assert.rejects(createPayOrder(db,{...ctx,sku:sku.toLowerCase(),sandboxCheckout:true}),/service_checkout_unavailable/)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM central_pay_orders').get().n,0)
+ // Historical local evidence created before this release gate, not a newly admitted service checkout.
+ sql.prepare("INSERT INTO central_pay_orders(tenant_id,order_id,sku,product_id,country_code,idempotency_key,amount_minor,currency,buyer_subject,sandbox_merchant_id,sandbox_submission_id) VALUES('tenant-a',?,?,'fixture-service','NG','fixture-key',2500,'NGN','buyer-a','merchant-service',?)").run(order,sku,submission)
  let payStatus='succeeded'
  let payAmount=2500
- const pay={paymentStatus:async()=>({payment:{id:'service-intent',status:payStatus,amount_minor:payAmount,currency:'NGN'}})}
+ const pay={checkout:()=>assert.fail('generic service checkout must never call Pay'),paymentStatus:async()=>({payment:{id:'service-intent',status:payStatus,amount_minor:payAmount,currency:'NGN'}})}
  const auth=async sub=>({tenantId:sub==='foreign'?'tenant-b':'tenant-a',buyerSubject:sub})
  const opts={db,pay,files:{get(){assert.fail('service order must never read R2')}},authenticate:auth,sandboxCheckout:true}
  const call=(actor,path,method='GET',override={})=>createPurchaseHandler({...opts,...override})(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+actor}}))
  const path='orders/'+order
+ assert.equal((await call('buyer-a',path+'/checkout','POST')).status,409)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_sandbox_checkout_sessions').get().n,0)
+ const {recordPayCatalogMatch,publishSandboxCatalogItem,listApprovedSandboxSubmissions}=await import('./catalog-review.mjs')
+ const reviewer={tenantId:'tenant-a',buyerSubject:'reviewer'}
+ sql.exec("INSERT INTO store_pay_catalog_observations VALUES('tenant-a','merchant-service','fixture-service','NG',2500,'NGN',1,CURRENT_TIMESTAMP)")
+ assert.equal(await recordPayCatalogMatch(db,reviewer,submission,{merchant_id:'merchant-service',product_id:'fixture-service'}),null)
+ assert.equal(await publishSandboxCatalogItem(db,reviewer,submission,{merchant_id:'merchant-service'}),null)
+ const {uploadMerchantAsset}=await import('./merchant-assets.mjs')
+ const denied=await uploadMerchantAsset(db,{put(){assert.fail('Service candidate must not upload a generic file')}},{tenantId:'tenant-a',buyerSubject:'owner-service'},'merchant-service',submission,new Request('https://store.example/asset',{method:'PUT',headers:{'Content-Type':'application/octet-stream','X-Store-Filename':'file.zip'},body:'fixture'}))
+ assert.equal(denied,null)
+ assert.equal((await listApprovedSandboxSubmissions(db,reviewer,'')).items[0].publication_readiness,'service_contract_required')
+ const {setPublicConsent,setPublicVisibility,publicCatalogResponse}=await import('./public-catalog.mjs')
+ await setPublicConsent(db,{tenantId:'tenant-a',buyerSubject:'owner-service'},'merchant-service',submission,{consent:1,expected_revision:0})
+ assert.equal(await setPublicVisibility(db,reviewer,submission,{merchant_id:'merchant-service',visible:1,expected_revision:1}),null)
+ const published=await publicCatalogResponse(new Request('https://store.example/v1/store/public-catalog?country=NG'),{STORE_PUBLIC_CATALOG_ENABLED:'true',STORE_TENANT_ID:'tenant-a',STORE_DB:db})
+ assert.equal((await published.json()).items.length,0)
+ // Even a legacy erroneous visibility bit must not leak service listings.
+ sql.prepare("UPDATE store_catalog_submissions SET public_visible=1,public_id=? WHERE submission_id=?").run(crypto.randomUUID(),submission)
+ const legacy=await publicCatalogResponse(new Request('https://store.example/v1/store/public-catalog?country=NG'),{STORE_PUBLIC_CATALOG_ENABLED:'true',STORE_TENANT_ID:'tenant-a',STORE_DB:db})
+ assert.equal((await legacy.json()).items.length,0)
  assert.equal((await (await call('buyer-a',path+'/delivery')).json()).delivery_status,'service_unavailable')
  assert.equal((await (await call('buyer-a',path+'/fulfill','POST')).json()).delivery_status,'service_unavailable')
  sql.exec("UPDATE central_pay_orders SET central_intent_id='service-intent' WHERE order_id='service-order'; INSERT INTO store_sandbox_checkout_sessions(tenant_id,order_id,buyer_email) VALUES('tenant-a','service-order','private@example.invalid')")
+ assert.equal((await call('buyer-a',path+'/checkout','POST')).status,409)
  assert.equal((await (await call('buyer-a',path+'/delivery')).json()).delivery_status,'payment_unverified')
  assert.equal((await call('other',path+'/fulfill','POST')).status,404)
  assert.equal((await call('foreign',path+'/delivery')).status,404)

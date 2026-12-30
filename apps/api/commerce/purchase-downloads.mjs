@@ -23,7 +23,7 @@ export async function grantPurchaseEntitlement(db, { tenantId, orderId, buyerSub
     WHERE order_row.tenant_id = ? AND order_row.order_id = ? AND order_row.buyer_subject = ?
       AND purchase.refunded_at IS NULL AND purchase.intent_id = order_row.central_intent_id AND purchase.sku = order_row.sku
       AND purchase.amount_minor = order_row.amount_minor AND purchase.currency = order_row.currency
-      AND order_row.sku NOT IN (${serviceMarks})
+      AND UPPER(order_row.sku) NOT IN (${serviceMarks})
       AND (asset.product_id IS NOT NULL OR merchant_asset.submission_id IS NOT NULL)
     ON CONFLICT (tenant_id, order_id) DO NOTHING
   `).bind(tenantId, orderId, buyerSubject,...serviceSkus).run()
@@ -34,7 +34,7 @@ export async function grantPurchaseEntitlement(db, { tenantId, orderId, buyerSub
     JOIN central_pay_orders AS orders USING (tenant_id, order_id)
     WHERE grant_row.tenant_id = ? AND grant_row.order_id = ? AND grant_row.buyer_subject = ?
       AND grant_row.revoked_at IS NULL AND purchase.refunded_at IS NULL
-      AND orders.sku NOT IN (${serviceMarks})
+      AND UPPER(orders.sku) NOT IN (${serviceMarks})
       AND orders.buyer_subject=grant_row.buyer_subject AND purchase.intent_id=orders.central_intent_id
       AND purchase.sku=orders.sku AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
   `).bind(tenantId, orderId, buyerSubject,...serviceSkus).first()
@@ -55,7 +55,7 @@ export async function servePurchaseDownload(db, files, { tenantId, orderId, buye
     JOIN central_pay_orders AS orders USING (tenant_id, order_id)
     WHERE grant_row.tenant_id = ? AND grant_row.order_id = ? AND grant_row.buyer_subject = ?
       AND grant_row.revoked_at IS NULL AND purchase.refunded_at IS NULL
-      AND orders.sku NOT IN (${serviceMarks})
+      AND UPPER(orders.sku) NOT IN (${serviceMarks})
       AND orders.buyer_subject=grant_row.buyer_subject AND purchase.intent_id=orders.central_intent_id
       AND purchase.sku=orders.sku AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
   `).bind(tenantId, orderId, buyerSubject,...serviceSkus).first()
@@ -95,7 +95,7 @@ export async function listPurchaseDownloads(db, { tenantId, buyerSubject }, afte
     FROM store_purchase_entitlements AS grant_row
     JOIN store_verified_purchases AS purchase USING (tenant_id, order_id)
     WHERE grant_row.tenant_id = ? AND grant_row.buyer_subject = ? AND grant_row.revoked_at IS NULL AND purchase.refunded_at IS NULL
-      AND purchase.sku NOT IN (${serviceMarks}) AND grant_row.order_id > ?
+      AND UPPER(purchase.sku) NOT IN (${serviceMarks}) AND grant_row.order_id > ?
     ORDER BY grant_row.order_id LIMIT ?
   `).bind(tenantId, buyerSubject,...serviceSkus, after, pageSize + 1).all()
   const items = results.slice(0, pageSize)

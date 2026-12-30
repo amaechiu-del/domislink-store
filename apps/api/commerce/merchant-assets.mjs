@@ -1,3 +1,5 @@
+import {serviceSkus} from '../../../shared/store-service-products.mjs'
+const serviceMarks=serviceSkus.map(()=>'?').join(',')
 import {assetSha256} from '../../../shared/store-asset-manifest.mjs'
 const MAX_BYTES=5*1024*1024
 const safeFilename=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -6,7 +8,7 @@ const owner=`EXISTS(SELECT 1 FROM store_merchant_owners WHERE tenant_id=submissi
 const reviewer=`EXISTS(SELECT 1 FROM store_catalog_reviewers WHERE tenant_id=asset.tenant_id AND buyer_subject=? AND active=1)
  AND NOT EXISTS(SELECT 1 FROM store_merchant_owners WHERE tenant_id=asset.tenant_id AND merchant_id=asset.merchant_id AND buyer_subject=?)`
 const fields='submission_id,revision,filename,size_bytes,uploaded_at,decision,reviewed_at'
-const uploadable=`submission.decision='approved' AND submission.withdrawn_at IS NULL AND ${owner}
+const uploadable=`UPPER(submission.sku) NOT IN (${serviceMarks}) AND submission.decision='approved' AND submission.withdrawn_at IS NULL AND ${owner}
  AND NOT EXISTS(SELECT 1 FROM store_merchant_asset_revisions WHERE tenant_id=submission.tenant_id
    AND merchant_id=submission.merchant_id AND submission_id=submission.submission_id AND decision='pending')
  AND COALESCE((SELECT MAX(revision) FROM store_merchant_asset_revisions WHERE tenant_id=submission.tenant_id
@@ -46,7 +48,7 @@ export async function uploadMerchantAsset(db,files,identity,merchantId,submissio
     !/^[a-f0-9]{64}$/.test(manifestHash??'')||!/^[1-9][0-9]{0,6}$/.test(manifestSize??'')||
     Number(manifestSize)>MAX_BYTES))throw new Error('invalid_order')
   const expected=Number(raw)
-  const scope=[identity.tenantId,merchantId,submissionId,identity.buyerSubject,expected]
+  const scope=[identity.tenantId,merchantId,submissionId,...serviceSkus,identity.buyerSubject,expected]
   const allowed=()=>db.prepare(`SELECT 1 FROM store_catalog_submissions AS submission
     WHERE tenant_id=? AND merchant_id=? AND submission_id=? AND ${uploadable} AND (? IS NULL OR sku=?)`).bind(...scope,manifestSku,manifestSku).first()
   if(!await allowed()) return null

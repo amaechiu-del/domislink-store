@@ -1,3 +1,5 @@
+import {serviceSkus,isServiceCandidate} from '../../../shared/store-service-products.mjs'
+const serviceMarks=serviceSkus.map(()=>'?').join(',')
 import { merchantIdentifier } from './merchant-catalog.mjs'
 
 export const reviewerAccess = `
@@ -57,13 +59,13 @@ export function recordPayCatalogMatch(db, { tenantId, buyerSubject }, submission
       AND observation.product_id = ? AND observation.enabled = 1
       AND observation.amount_minor = submission.amount_minor AND observation.currency = submission.currency
       AND julianday(observation.observed_at) BETWEEN julianday('now', '-24 hours') AND julianday('now')
-      AND ${reviewerAccess}
+      AND ${reviewerAccess} AND UPPER(submission.sku) NOT IN (${serviceMarks})
     ON CONFLICT (tenant_id, merchant_id, submission_id) DO UPDATE SET
       observed_at = excluded.observed_at, matched_by = excluded.matched_by, matched_at = CURRENT_TIMESTAMP
     WHERE store_catalog_pay_matches.product_id = excluded.product_id
       AND julianday(excluded.observed_at) >= julianday(store_catalog_pay_matches.observed_at)
     RETURNING submission_id, product_id, observed_at, matched_at
-  `).bind(buyerSubject, tenantId, merchant_id, submissionId, product_id, buyerSubject, buyerSubject).first()
+  `).bind(buyerSubject, tenantId, merchant_id, submissionId, product_id, buyerSubject, buyerSubject,...serviceSkus).first()
 }
 
 export function publishSandboxCatalogItem(db, { tenantId, buyerSubject }, submissionId, { merchant_id }) {
@@ -89,7 +91,7 @@ export function publishSandboxCatalogItem(db, { tenantId, buyerSubject }, submis
       AND EXISTS (SELECT 1 FROM store_merchant_owners AS merchant_owner
   WHERE merchant_owner.tenant_id=submission.tenant_id AND merchant_owner.merchant_id=submission.merchant_id
     AND merchant_owner.active=1)
-      AND ${reviewerAccess}
+      AND ${reviewerAccess} AND UPPER(submission.sku) NOT IN (${serviceMarks})
     ON CONFLICT (tenant_id, sku, country_code) DO UPDATE SET title = excluded.title, category = excluded.category, description = excluded.description, enabled = 1,
       sandbox_visibility_actor = CASE WHEN store_catalog.enabled = 0
         THEN excluded.sandbox_visibility_actor ELSE store_catalog.sandbox_visibility_actor END,
@@ -100,7 +102,7 @@ export function publishSandboxCatalogItem(db, { tenantId, buyerSubject }, submis
       AND store_catalog.product_id = excluded.product_id
       AND store_catalog.amount_minor = excluded.amount_minor AND store_catalog.currency = excluded.currency
     RETURNING sku, country_code, title, amount_minor, currency, sandbox_submission_id AS submission_id
-  `).bind(buyerSubject, crypto.randomUUID(), tenantId, merchant_id, submissionId, buyerSubject, buyerSubject).first()
+  `).bind(buyerSubject, crypto.randomUUID(), tenantId, merchant_id, submissionId, buyerSubject, buyerSubject,...serviceSkus).first()
 }
 
 export function pauseSandboxCatalogItem(db, { tenantId, buyerSubject }, submissionId, { merchant_id }) {
@@ -168,6 +170,6 @@ export async function listApprovedSandboxSubmissions(db, { tenantId, buyerSubjec
       AND ${reviewerAccess}
     ORDER BY submission.submission_id LIMIT 26
   `).bind(tenantId, after, buyerSubject, buyerSubject).all()
-  const items = results.slice(0, 25)
+  const items = results.slice(0, 25).map(row=>isServiceCandidate(row.sku)?{...row,publication_readiness:'service_contract_required'}:row)
   return { items, next_cursor: results.length > 25 ? items.at(-1).submission_id : null }
 }
