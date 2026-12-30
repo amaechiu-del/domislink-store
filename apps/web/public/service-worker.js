@@ -1,6 +1,6 @@
 /* Cache only immutable, public offline resources; never cache storefront HTML, account data or API responses. */
 const CACHE_PREFIX = 'domislink-webstore-offline-'
-const CACHE_NAME = CACHE_PREFIX + 'v1'
+const CACHE_NAME = CACHE_PREFIX + '__OFFLINE_REVISION__'
 const PUBLIC_FILES = ['/offline.html', '/icons/icon-192.png']
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

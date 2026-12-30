@@ -2,10 +2,26 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
+import { renderOfflineCollection,renderOfflineWorker } from './build-pwa-offline.mjs'
+import { launchCollection } from '../apps/web/src/launch-collection.js'
 
 const root = new URL('../apps/web/public/', import.meta.url)
 const manifest = JSON.parse(await readFile(new URL('manifest.webmanifest', root), 'utf8'))
-const code = await readFile(new URL('service-worker.js', root), 'utf8')
+const workerTemplate = await readFile(new URL('service-worker.js', root), 'utf8')
+const offlineTemplate = await readFile(new URL('offline.html',root),'utf8')
+const iconBytes=await readFile(new URL('icons/icon-192.png',root))
+const offlineHtml=renderOfflineCollection(offlineTemplate)
+const {source:code,version}=renderOfflineWorker(workerTemplate,offlineHtml,iconBytes)
+test('offline collection derives all nine public unpublished packs without pricing or entitlement data',()=>{
+ for(const item of launchCollection){assert.ok(offlineHtml.includes(item.sku));assert.equal(item.status,'unpublished')}
+ assert.equal((offlineHtml.match(/Not for sale/g)||[]).length,9)
+ assert.doesNotMatch(offlineHtml,/DL-AV-PPL-001|href="\/account"|paystack|amount_minor|object_key/)
+ assert.throws(()=>renderOfflineCollection(offlineTemplate,[{...launchCollection[0],status:'published'}]))
+ assert.match(renderOfflineCollection(offlineTemplate,[{...launchCollection[0],title:'<script>bad</script>'}]),/&lt;script&gt;bad/)
+ assert.notEqual(renderOfflineWorker(workerTemplate,offlineHtml+'changed',iconBytes).version,version)
+ assert.equal(renderOfflineWorker(workerTemplate,offlineHtml,iconBytes).source,code)
+ assert.doesNotMatch(code,/__OFFLINE_REVISION__/)
+})
 
 test('manifest has standalone launch and matching PNG dimensions with a maskable icon', async () => {
   assert.equal(manifest.display, 'standalone')
@@ -35,7 +51,7 @@ function harness() {
       return req.url.endsWith('.png') ? icon : offline
     },
     caches: {open: async () => ({put: async (key, value) => cache.set(key, value), match: async key => cache.get(key)}),
-      keys: async () => ['domislink-webstore-offline-v0', 'domislink-webstore-offline-v1', 'unrelated-cache'],
+      keys: async () => ['domislink-webstore-offline-v0', 'domislink-webstore-offline-'+version, 'unrelated-cache'],
       delete: async key => deleted.push(key)},
     self: {location: {origin}, clients: {claim: async () => {}}, addEventListener: (key, fn) => handlers.set(key, fn)},
   }
@@ -80,4 +96,6 @@ test('account, API, payment, download, query and cross-origin requests are never
   assert.equal(h.request('/', {method:'POST'}), undefined)
   assert.equal(h.request('/', {headers:new Headers({authorization:'Bearer test'})}), undefined)
   assert.equal(h.request('/assets/index.js',{mode:'cors'}), undefined)
+  assert.equal(h.request('/?agent=fixture-agent'),undefined)
+  assert.equal(h.request('/account?product=fixture'),undefined)
 })
