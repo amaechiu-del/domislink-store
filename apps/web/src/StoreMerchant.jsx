@@ -451,6 +451,17 @@ function AssetReviewer({busy,run,read,request}) {
   </div>
 }
 
+function ServiceReviewer({busy,run,read}){
+ const [page,setPage]=useState(null)
+ async function load(after=''){
+  setPage(await read('/v1/store/service-reviews?'+new URLSearchParams({after})))
+ }
+ return <section><h3>Sandbox app-service purchase review</h3><p>Verified test purchase evidence only. No application account or access is created.</p>
+ <button disabled={busy} onClick={()=>run(()=>load())}>Load service purchase evidence</button>
+ {page?.evidence==='sandbox_only'&&<>{page.items.length?<ul>{page.items.map(row=><li key={row.order_id}>{row.service} · {row.sku} · {row.state.replaceAll('_',' ')} · No app access granted</li>)}</ul>:<p>No verified sandbox service purchases.</p>}
+ {page.next_cursor&&<button disabled={busy} onClick={()=>run(()=>load(page.next_cursor))}>Next service evidence page</button>}</>}
+ </section>
+}
 function PublicCatalogReviewer({busy,run,read}){
  const [page,setPage]=useState(null)
  async function load(after=''){
@@ -520,6 +531,7 @@ export default function StoreMerchant({ busy, run, read, request, sandboxCheckou
         <p>Consent preflight only. No emails are sent.</p>
       </div>}
       {access?.reviewer && resellers && <StoreResellerReview busy={busy} run={run} read={read}/>}
+      {access?.reviewer && sandboxCheckout && <ServiceReviewer busy={busy} run={run} read={read}/>}
       {access?.reviewer && <MerchantManagement busy={busy} run={run} read={read} />}
       {access?.reviewer && merchantAssets && <AssetReviewer busy={busy} run={run} read={read} request={request} />}
       {access?.reviewer && <CatalogReviewer busy={busy} run={run} read={read} />}

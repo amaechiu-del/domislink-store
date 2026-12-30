@@ -1,3 +1,5 @@
+import {serviceSkus} from '../../../shared/store-service-products.mjs'
+const serviceMarks=serviceSkus.map(()=>'?').join(',')
 // Use a tenant and buyer subject from verified membership and Central SSO.
 export async function grantPurchaseEntitlement(db, { tenantId, orderId, buyerSubject }) {
   await db.prepare(`
@@ -21,9 +23,10 @@ export async function grantPurchaseEntitlement(db, { tenantId, orderId, buyerSub
     WHERE order_row.tenant_id = ? AND order_row.order_id = ? AND order_row.buyer_subject = ?
       AND purchase.refunded_at IS NULL AND purchase.intent_id = order_row.central_intent_id AND purchase.sku = order_row.sku
       AND purchase.amount_minor = order_row.amount_minor AND purchase.currency = order_row.currency
+      AND order_row.sku NOT IN (${serviceMarks})
       AND (asset.product_id IS NOT NULL OR merchant_asset.submission_id IS NOT NULL)
     ON CONFLICT (tenant_id, order_id) DO NOTHING
-  `).bind(tenantId, orderId, buyerSubject).run()
+  `).bind(tenantId, orderId, buyerSubject,...serviceSkus).run()
 
   const entitlement = await db.prepare(`
     SELECT grant_row.order_id FROM store_purchase_entitlements AS grant_row
@@ -31,9 +34,10 @@ export async function grantPurchaseEntitlement(db, { tenantId, orderId, buyerSub
     JOIN central_pay_orders AS orders USING (tenant_id, order_id)
     WHERE grant_row.tenant_id = ? AND grant_row.order_id = ? AND grant_row.buyer_subject = ?
       AND grant_row.revoked_at IS NULL AND purchase.refunded_at IS NULL
+      AND orders.sku NOT IN (${serviceMarks})
       AND orders.buyer_subject=grant_row.buyer_subject AND purchase.intent_id=orders.central_intent_id
       AND purchase.sku=orders.sku AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
-  `).bind(tenantId, orderId, buyerSubject).first()
+  `).bind(tenantId, orderId, buyerSubject,...serviceSkus).first()
   if (!entitlement) throw new Error('download_unavailable')
   return entitlement
 }
@@ -51,9 +55,10 @@ export async function servePurchaseDownload(db, files, { tenantId, orderId, buye
     JOIN central_pay_orders AS orders USING (tenant_id, order_id)
     WHERE grant_row.tenant_id = ? AND grant_row.order_id = ? AND grant_row.buyer_subject = ?
       AND grant_row.revoked_at IS NULL AND purchase.refunded_at IS NULL
+      AND orders.sku NOT IN (${serviceMarks})
       AND orders.buyer_subject=grant_row.buyer_subject AND purchase.intent_id=orders.central_intent_id
       AND purchase.sku=orders.sku AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
-  `).bind(tenantId, orderId, buyerSubject).first()
+  `).bind(tenantId, orderId, buyerSubject,...serviceSkus).first()
   const asset = await readGrant()
   if (!asset || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(asset.filename)) return unavailable()
 
@@ -90,9 +95,9 @@ export async function listPurchaseDownloads(db, { tenantId, buyerSubject }, afte
     FROM store_purchase_entitlements AS grant_row
     JOIN store_verified_purchases AS purchase USING (tenant_id, order_id)
     WHERE grant_row.tenant_id = ? AND grant_row.buyer_subject = ? AND grant_row.revoked_at IS NULL AND purchase.refunded_at IS NULL
-      AND grant_row.order_id > ?
+      AND purchase.sku NOT IN (${serviceMarks}) AND grant_row.order_id > ?
     ORDER BY grant_row.order_id LIMIT ?
-  `).bind(tenantId, buyerSubject, after, pageSize + 1).all()
+  `).bind(tenantId, buyerSubject,...serviceSkus, after, pageSize + 1).all()
   const items = results.slice(0, pageSize)
   return { items, next_cursor: results.length > pageSize ? items.at(-1).order_id : null }
 }

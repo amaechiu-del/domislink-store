@@ -1552,3 +1552,54 @@ test('agent review HTTP filters allowed states and protects independent tenant r
  assert.equal((await (await call('reviewer',queue+'?state=suspended')).json()).items.length,1)
  assert.equal((await (await call('reviewer',queue+'?state=approved')).json()).items.length,0)
 })
+
+test('named service purchases stay sandbox provisioning-pending and cannot obtain R2 file grants',async t=>{
+ const {db,sql}=fixture(t)
+ const sku='DL-BIZ-OS-041',order='service-order'
+ sql.prepare("INSERT INTO store_catalog(tenant_id,sku,product_id,country_code,amount_minor,currency,enabled) VALUES('tenant-a',?,'fixture-service','NG',2500,'NGN',1)").run(sku)
+ sql.exec("INSERT INTO store_catalog_reviewers VALUES('tenant-a','reviewer',1),('tenant-b','foreign',1); INSERT INTO store_download_assets VALUES('tenant-a','fixture-service','object/key','etag','file.zip'); INSERT INTO store_merchant_owners VALUES('tenant-a','merchant-service','owner-service',1);")
+ const submission=crypto.randomUUID()
+ sql.prepare("INSERT INTO store_catalog_submissions(tenant_id,merchant_id,submission_id,sku,country_code,title,amount_minor,currency,decision) VALUES('tenant-a','merchant-service',?,?,'NG','Fixture app service',2500,'NGN','approved')").run(submission,sku)
+ sql.prepare("UPDATE store_catalog SET sandbox_merchant_id='merchant-service',sandbox_submission_id=? WHERE sku=?").run(submission,sku)
+ const ctx={...request,sku,orderId:order}
+ await assert.rejects(createPayOrder(db,ctx),/product_unavailable/)
+ await createPayOrder(db,{...ctx,sandboxCheckout:true})
+ let payStatus='succeeded'
+ let payAmount=2500
+ const pay={paymentStatus:async()=>({payment:{id:'service-intent',status:payStatus,amount_minor:payAmount,currency:'NGN'}})}
+ const auth=async sub=>({tenantId:sub==='foreign'?'tenant-b':'tenant-a',buyerSubject:sub})
+ const opts={db,pay,files:{get(){assert.fail('service order must never read R2')}},authenticate:auth,sandboxCheckout:true}
+ const call=(actor,path,method='GET',override={})=>createPurchaseHandler({...opts,...override})(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+actor}}))
+ const path='orders/'+order
+ assert.equal((await (await call('buyer-a',path+'/delivery')).json()).delivery_status,'service_unavailable')
+ assert.equal((await (await call('buyer-a',path+'/fulfill','POST')).json()).delivery_status,'service_unavailable')
+ sql.exec("UPDATE central_pay_orders SET central_intent_id='service-intent' WHERE order_id='service-order'; INSERT INTO store_sandbox_checkout_sessions(tenant_id,order_id,buyer_email) VALUES('tenant-a','service-order','private@example.invalid')")
+ assert.equal((await (await call('buyer-a',path+'/delivery')).json()).delivery_status,'payment_unverified')
+ assert.equal((await call('other',path+'/fulfill','POST')).status,404)
+ assert.equal((await call('foreign',path+'/delivery')).status,404)
+ payAmount=2501
+ assert.equal((await call('buyer-a',path+'/fulfill','POST')).status,409)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_verified_purchases').get().n,0)
+ payAmount=2500
+ assert.deepEqual(await (await call('buyer-a',path+'/fulfill','POST')).json(),{order_id:order,delivery_status:'service_provisioning_pending',access_granted:false,evidence:'sandbox_only'})
+ assert.equal((await (await call('buyer-a',path+'/fulfill','POST')).json()).delivery_status,'service_provisioning_pending')
+ assert.equal((await call('buyer-a',path+'/claim','POST')).status,404)
+ assert.equal((await call('buyer-a',path+'/download')).status,404)
+ await assert.rejects(grantPurchaseEntitlement(db,ctx),/download_unavailable/)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_purchase_entitlements').get().n,0)
+ const queue='merchants/merchant-service/fulfillment?country=NG'
+ assert.equal((await (await call('owner-service',queue)).json()).items[0].delivery_status,'service_provisioning_pending')
+ assert.equal((await (await call('other',queue)).json()).items.length,0)
+ assert.equal((await call('buyer-a','service-reviews')).status,404)
+ assert.equal((await call('reviewer','service-reviews','GET',{sandboxCheckout:false})).status,404)
+ assert.equal((await call('reviewer','service-reviews?app=untrusted')).status,400)
+ const result=await (await call('reviewer','service-reviews')).json()
+ assert.deepEqual(result,{evidence:'sandbox_only',items:[{order_id:order,sku,service:'AI Business OS',state:'service_provisioning_pending',access_granted:false}],next_cursor:null})
+ assert.equal((await (await call('foreign','service-reviews')).json()).items.length,0)
+ payStatus='refunded'
+ assert.equal((await (await call('buyer-a',path+'/fulfill','POST')).json()).delivery_status,'revoked')
+ assert.equal((await (await call('reviewer','service-reviews')).json()).items[0].state,'revoked')
+ assert.equal((await call('buyer-a',path+'/download')).status,404)
+ assert.equal((await (await call('owner-service',queue)).json()).items[0].delivery_status,'revoked')
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_verified_purchases').get().n,1)
+})

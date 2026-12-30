@@ -1,3 +1,5 @@
+import {serviceSkus} from '../../../shared/store-service-products.mjs'
+const serviceMarks=serviceSkus.map((_,i)=>'?'+(i+6)).join(',')
 // Warehouse stock is not a reservation. Recorded sales are only verified
 // sandbox purchases, not settlements, merchant payouts or real revenue.
 const access = `EXISTS (SELECT 1 FROM store_merchant_owners WHERE tenant_id=?1
@@ -37,7 +39,9 @@ export async function merchantDashboard(db,identity,merchantId,country) {
 export async function listMerchantFulfillment(db,identity,merchantId,country,after) {
   const {results}=await db.prepare(`SELECT orders.order_id,orders.sku,orders.currency,
     orders.amount_minor,purchase.verified_at,
-    CASE WHEN purchase.refunded_at IS NOT NULL OR grant_row.revoked_at IS NOT NULL THEN 'revoked'
+    CASE WHEN purchase.refunded_at IS NOT NULL THEN 'revoked'
+      WHEN orders.sku IN (${serviceMarks}) THEN CASE WHEN checkout.order_id IS NULL THEN 'service_unavailable' WHEN purchase.intent_id IS NULL THEN 'payment_unverified' ELSE 'service_provisioning_pending' END
+      WHEN grant_row.revoked_at IS NOT NULL THEN 'revoked'
       WHEN purchase.intent_id IS NULL THEN 'payment_unverified'
       WHEN grant_row.order_id IS NOT NULL THEN 'granted'
       WHEN EXISTS (SELECT 1 FROM store_merchant_asset_revisions AS asset
@@ -50,11 +54,12 @@ export async function listMerchantFulfillment(db,identity,merchantId,country,aft
       ON purchase.tenant_id=orders.tenant_id AND purchase.order_id=orders.order_id
       AND purchase.intent_id=orders.central_intent_id AND purchase.sku=orders.sku
       AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
+    LEFT JOIN store_sandbox_checkout_sessions AS checkout ON checkout.tenant_id=orders.tenant_id AND checkout.order_id=orders.order_id
     LEFT JOIN store_purchase_entitlements AS grant_row ON grant_row.tenant_id=orders.tenant_id
       AND grant_row.order_id=orders.order_id AND grant_row.buyer_subject=orders.buyer_subject
     WHERE orders.tenant_id=?1 AND orders.sandbox_merchant_id=?2 AND orders.country_code=?4
       AND orders.cancelled_at IS NULL AND orders.sandbox_submission_id IS NOT NULL AND orders.order_id>?5 AND ${access}
-    ORDER BY orders.order_id LIMIT 26`).bind(identity.tenantId,merchantId,identity.buyerSubject,country,after).all()
+    ORDER BY orders.order_id LIMIT 26`).bind(identity.tenantId,merchantId,identity.buyerSubject,country,after,...serviceSkus).all()
   const items=results.slice(0,25)
   return {items,next_cursor:results.length>25?items.at(-1).order_id:null}
 }

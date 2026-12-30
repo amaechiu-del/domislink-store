@@ -1,3 +1,4 @@
+import {serviceName} from '../../../shared/store-service-products.mjs'
 import {validResellerSlug} from './reseller-storefronts.mjs'
 // Call from an authenticated backend with a tenant from verified membership.
 // Pay checkout accepts a single configured product per intent.
@@ -9,6 +10,7 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
     throw new Error('invalid_order')
   }
 
+  if(serviceName(sku)&&!sandboxCheckout)throw new Error('product_unavailable')
   if (resellerSlug !== null && !validResellerSlug(resellerSlug)) throw new Error('invalid_order')
 
   // Snapshot the configured price and persist the key before any call to Pay.

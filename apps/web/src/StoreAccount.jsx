@@ -173,7 +173,7 @@ export default function StoreAccount({ clientId }) {
 
   async function loadDelivery(id = order.order_id) {
     const data = await read('/v1/store/orders/' + encodeURIComponent(id) + '/delivery')
-    if (data?.order_id !== id || !['revoked','payment_unverified','granted','claim_required','file_pending'].includes(data.delivery_status)) {
+    if (data?.order_id !== id || !['revoked','payment_unverified','granted','claim_required','file_pending','service_unavailable','service_provisioning_pending'].includes(data.delivery_status)) {
       throw new Error('Delivery status could not be verified.')
     }
     setDelivery(data.delivery_status)
@@ -341,21 +341,23 @@ export default function StoreAccount({ clientId }) {
                     </div>}
                   </div>
                 )}
-                {order.status!=='cancelled' && <button disabled={busy} onClick={() => run(() => loadDelivery())}>Check digital delivery</button>}
+                {order.status!=='cancelled' && <button disabled={busy} onClick={() => run(() => loadDelivery())}>Check purchase delivery</button>}
                 {delivery && <p role="status">{{
-                  revoked: 'Download access revoked.',
+                  revoked: 'Purchase delivery revoked.',
                   payment_unverified: 'Payment has not been verified.',
                   granted: 'Download access granted. Open My downloads; delivery is checked again when you download.',
                   claim_required: 'Payment recorded. Claim the purchase to get download access.',
                   file_pending: 'Payment recorded. The merchant file is not available yet.',
+                  service_unavailable:'Service access is not configured for this order. No access is granted.',
+                  service_provisioning_pending:'Verified sandbox purchase. App provisioning is pending; no app access has been granted.',
                 }[delivery]}</p>}
                 {order.status !== 'refunded' && order.status!=='cancelled' && <button disabled={busy} onClick={() => run(async () => {
                   const result=await read('/v1/store/orders/'+encodeURIComponent(order.order_id)+'/fulfill',{method:'POST'})
-                  if(result?.order_id!==order.order_id || !['granted','file_pending','revoked'].includes(result.delivery_status)){
+                  if(result?.order_id!==order.order_id || !['granted','file_pending','revoked','service_unavailable','service_provisioning_pending'].includes(result.delivery_status)){
                     throw new Error('Purchase delivery could not be verified.')
                   }
                   setDelivery(result.delivery_status)
-                  setOrder({...order,status:result.delivery_status==='revoked'?'refunded':'verified'})
+                  if(result.delivery_status!=='service_unavailable')setOrder({...order,status:result.delivery_status==='revoked'?'refunded':'verified'})
                   setCheckoutUrl(null)
                   setHistory(null)
                   await loadPurchases()

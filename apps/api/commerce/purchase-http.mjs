@@ -1,3 +1,4 @@
+import {serviceDeliveryStatus,listServiceReview} from './service-fulfillment.mjs'
 import {importMerchantDrafts} from './merchant-draft-import.mjs'
 import {draftImportBytes} from '../../../shared/store-draft-import.mjs'
 import {currentResellerPolicy,configureResellerPolicy,resellerLedger,resellerReconciliation} from './reseller-finance.mjs'
@@ -81,19 +82,21 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const comms=url.pathname==='/v1/store/communications-preflight'
     const preferences=url.pathname==='/v1/store/preferences'
     const ecosystem=url.pathname==='/v1/store/ecosystem'
+    const serviceReview=url.pathname==='/v1/store/service-reviews'
     const session = url.pathname === '/v1/store/session'
     const merchantAccess = url.pathname === '/v1/store/merchant-access'
     const audit = url.pathname === '/v1/store/sandbox-catalog-audit'
     const listing = url.pathname === '/v1/store/purchases'
     const history = url.pathname === '/v1/store/orders'
     const catalog = url.pathname === '/v1/store/catalog'
-    if (!reseller && !publicReview && !savedProducts && !comms && !preferences && !ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
+    if (!serviceReview && !reseller && !publicReview && !savedProducts && !comms && !preferences && !ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
 
-    const action = reseller?reseller[1]:publicReview?'public-review':savedProducts?'saved-products':comms?'comms':preferences ? 'preferences' : ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
+    const action = serviceReview?'service-review':reseller?reseller[1]:publicReview?'public-review':savedProducts?'saved-products':comms?'comms':preferences ? 'preferences' : ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
     if ((publicReview||action==='public-consent')&&!publicCatalog)return reply(404)
     if(action==='public-consent'&&(!merchant?.[3]||!/^[a-f0-9-]{36}$/.test(merchant[3])))return reply(400)
     if ((action==='assets'||assetReview) && (!sandboxCheckout || !merchantAssets)) return reply(404)
     if (assetReview?.[1] && !merchantIdentifier.test(assetReview[1])) return reply(400)
+    if(serviceReview&&!sandboxCheckout)return reply(404)
     if ((action === 'checkout' || audit || review?.[2]) && !sandboxCheckout) return reply(404)
     if(action==='draft-import'&&!['preview','commit'].includes(merchant?.[3]))return reply(404)
     if (merchant?.[3] && (!['draft-import','submissions','inventory','assets','public-consent'].includes(action) || !merchantIdentifier.test(merchant[3]))) return reply(404)
@@ -127,10 +130,10 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       after=values[0]??''
     } else if (session || ecosystem || preferences || comms) {
       if (url.search) return reply(400)
-    } else if (publicReview || savedProducts || assetReview || management || applications || applicationReview || listing || history || catalog || merchant || review || audit || merchantAccess) {
+    } else if (serviceReview || publicReview || savedProducts || assetReview || management || applications || applicationReview || listing || history || catalog || merchant || review || audit || merchantAccess) {
       const cursors = url.searchParams.getAll('after')
       after = cursors[0] ?? ''
-      if (cursors.length > 1 || after.length > 128 || after.trim() !== after) return reply(400)
+      if (cursors.length > 1 || after.length > 128 || after.trim() !== after || (serviceReview&&[...url.searchParams.keys()].some(key=>key!=='after'))) return reply(400)
       if (savedProducts || catalog || (merchant && request.method === 'GET')) {
         const countries = url.searchParams.getAll('country')
         if (countries.length !== 1 || !/^[A-Z]{2}$/.test(countries[0])) return reply(400)
@@ -167,6 +170,10 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       const { tenantId, buyerSubject } = identity
       const context = { tenantId, buyerSubject, orderId }
 
+      if(serviceReview){
+        if(!(await getMerchantAccess(db,identity,'')).reviewer)return reply(404)
+        return json(await listServiceReview(db,identity,after))
+      }
       if(action==='fulfillment') return json(await listMerchantFulfillment(db,identity,merchant[1],countryCode,after))
       if (action === 'dashboard') {
         const dashboard=await merchantDashboard(db,identity,merchant[1],countryCode)
@@ -342,7 +349,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         return json(await startSandboxCheckout(db, pay, { ...context, verifiedEmail: identity.verifiedEmail }))
       }
       if (action === 'delivery') {
-        const delivery = await getDeliveryStatus(db, context)
+        const delivery = await serviceDeliveryStatus(db,context,sandboxCheckout)??await getDeliveryStatus(db, context)
         return delivery ? json(delivery) : reply(404)
       }
       if (action === 'download' || action === 'receipt') {
@@ -359,6 +366,13 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       if (!order) return reply(404)
 
       if(action==='fulfill'){
+        const service=await serviceDeliveryStatus(db,context,sandboxCheckout)
+        if(service){
+          if(['revoked','service_unavailable'].includes(service.delivery_status))return json(service)
+          if(service.delivery_status==='payment_unverified')await recordVerifiedPurchase(db,pay,context)
+          else await reconcileBuyerPurchase(db,pay,context)
+          return json(await serviceDeliveryStatus(db,context,sandboxCheckout))
+        }
         const prior=await getDeliveryStatus(db,context)
         if(!prior)return reply(404)
         if(prior.delivery_status==='revoked') return json(prior)
@@ -374,6 +388,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         const delivery=await getDeliveryStatus(db,context)
         return delivery?json(delivery):reply(404)
       }
+      if(await serviceDeliveryStatus(db,context,sandboxCheckout))return reply(404)
       await recordVerifiedPurchase(db,pay,context)
       await grantPurchaseEntitlement(db, context)
       return reply(204)
