@@ -44,6 +44,7 @@ export default function PublicCatalog(){
    <div className="product-copy"><span className="product-category">{storeCategories[item.category]}</span><h3>{item.title}</h3></div>
    {item.description&&<p>{item.description}</p>}
    <strong>{displayMoney(item)}</strong><span className="product-rating">Published showcase · No checkout</span>
+   <a href={'/account?'+new URLSearchParams({product:item.public_id,country:page.country_code,...(page.agent_slug?{agent:page.agent_slug}:{})})}>Open product in your account</a>
   </article>)}</div>:<p>No approved products published in this market yet.</p>)}
   {page?.next_cursor&&<button type="button" disabled={busy} className="add-button" onClick={()=>load(page.next_cursor)}>More products</button>}
   {!invalid&&(!agent||page?.agent_slug)&&<p><a href={page?.agent_slug?'/account?'+new URLSearchParams({agent:page.agent_slug}):'/account'}>{page?.agent_slug?'Continue with this verified storefront':'DomisLink buyer and merchant accounts'}</a></p>}

@@ -96,3 +96,18 @@ test('referral persists through fixed SSO callback and rejects duplicate or inva
  assert.equal(carryStoreReferral(new URLSearchParams('agent=x&agent=y'),storage),null)
  assert.equal(carryStoreReferral(new URLSearchParams('agent=%2Fforged'),storage),null)
 })
+
+test('shared product keeps exact public selection across SSO callback and clears stale central referral',async t=>{
+ const {storage}=setup(t)
+ const {carryProductHandoff,productHandoffKey,storeReferralKey}=await import('../apps/web/src/store-session.js')
+ const id=crypto.randomUUID()
+ const query=new URLSearchParams({product:id,country:'NG',agent:'fixture-agent'})
+ const expected={public_id:id,country_code:'NG',agent_slug:'fixture-agent'}
+ assert.deepEqual(carryProductHandoff(query,sessionStorage),expected)
+ assert.deepEqual(carryProductHandoff(new URLSearchParams('code=fixture&state=fixture'),sessionStorage),expected)
+ storage.set(storeReferralKey,'old-agent')
+ assert.deepEqual(carryProductHandoff(new URLSearchParams({product:id,country:'US'}),sessionStorage),{...expected,country_code:'US',agent_slug:null})
+ assert.equal(storage.has(storeReferralKey),false)
+ assert.equal(carryProductHandoff(new URLSearchParams('product='+id+'&country=NG&agent=a&agent=b'),sessionStorage),null)
+ assert.equal(storage.has(productHandoffKey),false)
+})

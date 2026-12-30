@@ -1,8 +1,9 @@
+import {eligiblePublicSelection,publicSelectionArgs,validPublicProductId} from './public-product-handoff.mjs'
 import {isServiceCandidate} from '../../../shared/store-service-products.mjs'
 import {validResellerSlug} from './reseller-storefronts.mjs'
 // Call from an authenticated backend with a tenant from verified membership.
 // Pay checkout accepts a single configured product per intent.
-export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, buyerSubject, sandboxCheckout = false, resellerSlug = null, resellerFinance=false }) {
+export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, buyerSubject, sandboxCheckout = false, resellerSlug = null, resellerFinance=false,publicId=null }) {
   if (![tenantId, orderId, sku].every(value => typeof value === 'string' &&
       value.trim() === value && value.length > 0 && value.length <= 128) ||
       typeof buyerSubject !== 'string' || !buyerSubject || buyerSubject.length > 255 ||
@@ -10,6 +11,7 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
     throw new Error('invalid_order')
   }
 
+  if(publicId!==null&&(!sandboxCheckout||!validPublicProductId(publicId)))throw Error('invalid_order')
   if(isServiceCandidate(sku))throw new Error('service_checkout_unavailable')
   if (resellerSlug !== null && !validResellerSlug(resellerSlug)) throw new Error('invalid_order')
 
@@ -28,8 +30,9 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
       WHERE a.state='approved' AND a.slug=? AND a.agent_subject<>?) AS agent ON agent.agent_tenant=store_catalog.tenant_id
     WHERE tenant_id = ? AND sku = ? AND country_code = ? AND enabled = 1 AND (sandbox_submission_id IS NULL OR ? = 1) AND (? IS NULL OR agent.agent_subject IS NOT NULL)
       AND (?=0 OR agent.agent_subject IS NULL OR (sandbox_merchant_id IS NOT NULL AND EXISTS (SELECT 1 FROM store_reseller_fee_policies p WHERE p.tenant_id=store_catalog.tenant_id)))
+      AND (? IS NULL OR ${eligiblePublicSelection})
     ON CONFLICT (tenant_id, order_id) DO NOTHING
-  `).bind(orderId, crypto.randomUUID(), buyerSubject, Number(sandboxCheckout&&resellerFinance),resellerSlug,buyerSubject, tenantId, sku, countryCode, Number(sandboxCheckout),resellerSlug,Number(sandboxCheckout&&resellerFinance)).run()
+  `).bind(orderId, crypto.randomUUID(), buyerSubject, Number(sandboxCheckout&&resellerFinance),resellerSlug,buyerSubject, tenantId, sku, countryCode, Number(sandboxCheckout),resellerSlug,Number(sandboxCheckout&&resellerFinance),publicId,...publicSelectionArgs(publicId,resellerSlug,buyerSubject)).run()
 
   const order = await db.prepare(`
     SELECT order_id, sku, country_code, amount_minor, currency, buyer_subject, cancelled_at,reseller_slug
@@ -38,6 +41,11 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
   `).bind(tenantId, orderId).first()
 
   if (!order) throw new Error('product_unavailable')
+  if(publicId!==null){
+    const current=await db.prepare(`SELECT 1 FROM store_catalog WHERE tenant_id=? AND sku=? AND country_code=? AND enabled=1 AND ${eligiblePublicSelection}
+      AND EXISTS(SELECT 1 FROM central_pay_orders o WHERE o.tenant_id=store_catalog.tenant_id AND o.order_id=? AND o.buyer_subject=? AND o.sandbox_submission_id=store_catalog.sandbox_submission_id AND o.sandbox_merchant_id=store_catalog.sandbox_merchant_id AND o.product_id=store_catalog.product_id AND o.amount_minor=store_catalog.amount_minor AND o.currency=store_catalog.currency)`).bind(tenantId,sku,countryCode,...publicSelectionArgs(publicId,resellerSlug,buyerSubject),orderId,buyerSubject).first()
+    if(!current)throw Error('product_unavailable')
+  }
   const { buyer_subject, cancelled_at, reseller_slug, ...quote } = order
   if (buyer_subject !== buyerSubject || order.sku !== sku || order.country_code !== countryCode || reseller_slug !== resellerSlug) {
     throw new Error('order_conflict')

@@ -1657,3 +1657,38 @@ test('authenticated Worker curation exposes stale selected IDs without hidden ti
  sql.exec("UPDATE store_reseller_storefronts SET state='suspended' WHERE agent_subject='agent-a'")
  assert.equal((await call()).status,404)
 })
+
+test('public product handoff uses exact reviewed file listing and atomically rechecks curation at quote',async t=>{
+ const {db,sql}=fixture(t)
+ const id=crypto.randomUUID(),sid=crypto.randomUUID(),sku='public-guide'
+ sql.exec("INSERT INTO store_buyer_memberships VALUES('tenant-a','buyer-a',1),('tenant-a','agent-a',1),('tenant-b','buyer-a',1); INSERT INTO store_merchant_owners VALUES('tenant-a','merchant-a','owner',1); INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state) VALUES('tenant-a','agent-a','fixture-agent','approved')")
+ sql.prepare("INSERT INTO store_catalog_submissions(tenant_id,merchant_id,submission_id,sku,country_code,title,amount_minor,currency,decision,public_id,public_consent,public_visible) VALUES('tenant-a','merchant-a',?,?,'NG','Public guide',2500,'NGN','approved',?,1,1)").run(sid,sku,id)
+ sql.prepare("INSERT INTO store_catalog(tenant_id,sku,product_id,country_code,amount_minor,currency,enabled,sandbox_submission_id,sandbox_merchant_id,title) VALUES('tenant-a',?,'fixture-product','NG',2500,'NGN',1,?,'merchant-a','Public guide')").run(sku,sid)
+ const worker=createStoreWorker(async(url,options)=>{assert.equal(new URL(url).pathname,'/oauth/userinfo');return Response.json({sub:options.headers.Authorization.slice(7),aud:'fixture'})})
+ const env={STORE_DB:db,STORE_TENANT_ID:'tenant-a',STORE_OIDC_CLIENT_ID:'fixture',STORE_PUBLIC_CATALOG_ENABLED:'true',STORE_RESELLERS_ENABLED:'true',STORE_CHECKOUT_MODE:'sandbox',PAY_SANDBOX:{fetch(){assert.fail('handoff/quote must not contact Pay')}}}
+ const call=(path,token='buyer-a',method='GET',data,overrides={})=>worker.fetch(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})}),{...env,...overrides})
+ const link='product-handoff?public_id='+id+'&country=NG&agent=fixture-agent'
+ assert.equal((await call(link)).status,404)
+ sql.prepare("INSERT INTO store_merchant_asset_revisions(tenant_id,merchant_id,submission_id,revision,object_key,object_etag,filename,size_bytes,uploaded_by,decision,reviewed_by,reviewed_at) VALUES('tenant-a','merchant-a',?,1,'fixture','etag','guide.zip',5,'owner','approved','reviewer',CURRENT_TIMESTAMP)").run(sid)
+ const selection=await(await call(link)).json()
+ assert.deepEqual({id:selection.public_id,agent:selection.agent_slug,status:selection.status,sku:selection.item.sku},{id,agent:'fixture-agent',status:'sandbox_quote_available',sku})
+ assert.equal((await call(link,'agent-a')).status,404)
+ assert.equal((await call(link,'buyer-a','GET',undefined,{STORE_TENANT_ID:'tenant-b'})).status,404)
+ assert.equal((await call(link,'buyer-a','GET',undefined,{STORE_CHECKOUT_MODE:'disabled'})).status,404)
+ assert.equal((await call(link+'&public_id='+id)).status,400)
+ const quote={sku,country_code:'NG',reseller_slug:'fixture-agent',public_id:id}
+ const order='orders/'+crypto.randomUUID()
+ assert.equal((await call(order,'buyer-a','PUT',{...quote,sku:'demo'})).status,404)
+ sql.prepare("UPDATE store_reseller_storefronts SET curated_public_ids=? WHERE agent_subject='agent-a'").run(JSON.stringify([crypto.randomUUID()]))
+ assert.equal((await call(link)).status,404)
+ assert.equal((await call(order,'buyer-a','PUT',quote)).status,404)
+ sql.exec("UPDATE store_reseller_storefronts SET curated_public_ids=NULL WHERE agent_subject='agent-a'")
+ const actual=await call(order,'buyer-a','PUT',quote)
+ assert.equal(actual.status,200);assert.equal((await actual.json()).reseller_slug,'fixture-agent')
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM central_pay_orders').get().n,1)
+ sql.prepare("UPDATE store_catalog_submissions SET public_consent=0,public_visible=0 WHERE public_id=?").run(id)
+ assert.equal((await call(link)).status,404)
+ assert.equal((await call(order,'buyer-a','PUT',quote)).status,404)
+ assert.equal((await call('orders/'+crypto.randomUUID(),'buyer-a','PUT',quote)).status,404)
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM central_pay_orders').get().n,1)
+})

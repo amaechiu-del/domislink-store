@@ -1,6 +1,20 @@
 const issuer = 'https://sso.domislink.com'
 const pendingKey = 'domislink-store-pkce'
 const callback = () => new URL('/account', window.location.origin).href
+export const productHandoffKey='domislink-store-product-handoff'
+const publicProductId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const validHandoff=value=>value&&typeof value.public_id==='string'&&publicProductId.test(value.public_id)&&typeof value.country_code==='string'&&/^[A-Z]{2}$/.test(value.country_code)&&(value.agent_slug===null||validStoreReferral(value.agent_slug))
+export function carryProductHandoff(query,storage){
+ if(query.has('product')){
+  const agents=query.getAll('agent')
+  const value={public_id:query.get('product'),country_code:query.get('country'),agent_slug:agents.length===1?agents[0]:null}
+  if(query.getAll('product').length!==1||query.getAll('country').length!==1||agents.length>1||!validHandoff(value)){storage.removeItem(productHandoffKey);return null}
+  storage.setItem(productHandoffKey,JSON.stringify(value))
+  if(!value.agent_slug)storage.removeItem(storeReferralKey)
+  return value
+ }
+ try{const value=JSON.parse(storage.getItem(productHandoffKey));return validHandoff(value)?value:null}catch{return null}
+}
 export const storeReferralKey='domislink-store-referral'
 export const validStoreReferral=value=>typeof value==='string'&&value.length>=3&&value.length<=40&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)
 export function carryStoreReferral(query,storage){

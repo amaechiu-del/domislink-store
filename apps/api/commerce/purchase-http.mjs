@@ -1,3 +1,4 @@
+import {resolvePublicProduct,validPublicProductId} from './public-product-handoff.mjs'
 import {serviceDeliveryStatus,listServiceReview} from './service-fulfillment.mjs'
 import {importMerchantDrafts} from './merchant-draft-import.mjs'
 import {draftImportBytes} from '../../../shared/store-draft-import.mjs'
@@ -82,6 +83,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const comms=url.pathname==='/v1/store/communications-preflight'
     const preferences=url.pathname==='/v1/store/preferences'
     const ecosystem=url.pathname==='/v1/store/ecosystem'
+    const productHandoff=url.pathname==='/v1/store/product-handoff'
     const serviceReview=url.pathname==='/v1/store/service-reviews'
     const session = url.pathname === '/v1/store/session'
     const merchantAccess = url.pathname === '/v1/store/merchant-access'
@@ -89,13 +91,14 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     const listing = url.pathname === '/v1/store/purchases'
     const history = url.pathname === '/v1/store/orders'
     const catalog = url.pathname === '/v1/store/catalog'
-    if (!serviceReview && !reseller && !publicReview && !savedProducts && !comms && !preferences && !ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
+    if (!productHandoff && !serviceReview && !reseller && !publicReview && !savedProducts && !comms && !preferences && !ecosystem && !assetReview && !management && !applications && !applicationReview && !session && !route && !listing && !history && !catalog && !merchant && !review && !audit && !merchantAccess) return reply(404)
 
-    const action = serviceReview?'service-review':reseller?reseller[1]:publicReview?'public-review':savedProducts?'saved-products':comms?'comms':preferences ? 'preferences' : ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
+    const action = productHandoff?'product-handoff':serviceReview?'service-review':reseller?reseller[1]:publicReview?'public-review':savedProducts?'saved-products':comms?'comms':preferences ? 'preferences' : ecosystem ? 'ecosystem' : assetReview ? 'asset-review' : management ? 'management' : applications ? 'applications' : applicationReview ? 'application-review' : session ? 'session' : merchantAccess ? 'merchant-access' : audit ? 'audit' : listing ? 'list' : history ? 'history' : catalog ? 'catalog' : merchant ? merchant[2] : review ? 'review' : route[2] ?? 'order'
     if ((publicReview||action==='public-consent')&&!publicCatalog)return reply(404)
     if(action==='public-consent'&&(!merchant?.[3]||!/^[a-f0-9-]{36}$/.test(merchant[3])))return reply(400)
     if ((action==='assets'||assetReview) && (!sandboxCheckout || !merchantAssets)) return reply(404)
     if (assetReview?.[1] && !merchantIdentifier.test(assetReview[1])) return reply(400)
+    if(productHandoff&&(!sandboxCheckout||!publicCatalog))return reply(404)
     if(serviceReview&&!sandboxCheckout)return reply(404)
     if ((action === 'checkout' || audit || review?.[2]) && !sandboxCheckout) return reply(404)
     if(action==='draft-import'&&!['preview','commit'].includes(merchant?.[3]))return reply(404)
@@ -119,7 +122,12 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     let currency=''
     let category=''
     if (merchant && !merchantIdentifier.test(merchant[1])) return reply(400)
-    if(action==='draft-import'){if(url.search)return reply(400)}
+    if(productHandoff){
+      const keys=['public_id','country','agent']
+      if([...url.searchParams.keys()].some(key=>!keys.includes(key))||keys.some(key=>url.searchParams.getAll(key).length>1)||
+        !validPublicProductId(url.searchParams.get('public_id'))||!/^[A-Z]{2}$/.test(url.searchParams.get('country')??'')||
+        (url.searchParams.has('agent')&&(!resellers||!validResellerSlug(url.searchParams.get('agent')))))return reply(400)
+    }else if(action==='draft-import'){if(url.search)return reply(400)}
     else if(reseller){
       const values=url.searchParams.getAll('after')
       const states=url.searchParams.getAll('state')
@@ -170,6 +178,10 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       const { tenantId, buyerSubject } = identity
       const context = { tenantId, buyerSubject, orderId }
 
+      if(productHandoff){
+        const selected=await resolvePublicProduct(db,identity,{publicId:url.searchParams.get('public_id'),country:url.searchParams.get('country'),agent:url.searchParams.get('agent')})
+        return selected?json(selected):reply(404)
+      }
       if(serviceReview){
         if(!(await getMerchantAccess(db,identity,'')).reviewer)return reply(404)
         return json(await listServiceReview(db,identity,after))
@@ -336,9 +348,10 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(orderId)) {
           return reply(400)
         }
-        const { sku, country_code, reseller_slug } = await readStoreJson(request)
+        const { sku, country_code, reseller_slug,public_id } = await readStoreJson(request)
+        if(public_id!==undefined&&(!publicCatalog||!sandboxCheckout||!validPublicProductId(public_id)))return reply(400)
         if (reseller_slug!==undefined && (!resellers || !validResellerSlug(reseller_slug)))return reply(400)
-        return json(await createPayOrder(db, { ...context, sku, countryCode: country_code, sandboxCheckout,resellerSlug:reseller_slug??null,resellerFinance }))
+        return json(await createPayOrder(db, { ...context, sku, countryCode: country_code, sandboxCheckout,resellerSlug:reseller_slug??null,resellerFinance,publicId:public_id??null }))
       }
       if(action==='cancel'){
         if(request.body!==null||url.search) return reply(400)

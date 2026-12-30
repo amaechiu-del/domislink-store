@@ -1,3 +1,4 @@
+import {carryProductHandoff,productHandoffKey} from './store-session.js'
 import {isServiceCandidate} from '../../../shared/store-service-products.mjs'
 import StoreReseller from './StoreReseller.jsx'
 import { storeCategories } from '../../../shared/store-categories.mjs'
@@ -23,7 +24,9 @@ const orderStates = {
 export default function StoreAccount({ clientId }) {
   const [finance,setFinance]=useState(false),[policyOwner,setPolicyOwner]=useState(false)
   const [resellers,setResellers]=useState(false)
-  const [referral,setReferral]=useState(()=>carryStoreReferral(new URL(window.location.href).searchParams,sessionStorage))
+  const [handoff,setHandoff]=useState(()=>carryProductHandoff(new URL(window.location.href).searchParams,sessionStorage))
+ const [sharedProduct,setSharedProduct]=useState(null)
+ const [referral,setReferral]=useState(()=>carryStoreReferral(new URL(window.location.href).searchParams,sessionStorage))
   const [token, setToken] = useState(null)
   const [enrollmentToken,setEnrollmentToken]=useState(null)
   const [sandboxCheckout, setSandboxCheckout] = useState(false)
@@ -111,32 +114,41 @@ export default function StoreAccount({ clientId }) {
     setCatalog(validateCatalogPage(data, code, after ? catalog : null))
   }
 
-  async function quote(sku,source=catalog) {
+  async function quote(sku,source=catalog,publicId=null) {
     const selectedCountry = catalogQuoteCountry(source, country, sku)
     const listing=source.items.find(item=>item.sku===sku)
     setOrder(null)
     setReceipt(null)
     setDelivery(null)
     setCheckoutUrl(null)
-    if (quoteAttempt.current?.sku !== sku || quoteAttempt.current.country !== selectedCountry || quoteAttempt.current.referral!==(resellers?referral:null)) {
-      quoteAttempt.current = { sku, country: selectedCountry, referral:resellers?referral:null,id: crypto.randomUUID() }
+    if (quoteAttempt.current?.sku !== sku || quoteAttempt.current.country !== selectedCountry || quoteAttempt.current.referral!==(resellers?referral:null)||quoteAttempt.current.publicId!==publicId) {
+      quoteAttempt.current = { sku, country: selectedCountry, referral:resellers?referral:null,publicId,id: crypto.randomUUID() }
     }
-    const { id, country, referral:agent } = quoteAttempt.current
+    const { id, country:quoteCountry, referral:agent } = quoteAttempt.current
     setOrderId(id)
     sessionStorage.setItem('domislink-store-order', id)
     const data = await read('/v1/store/orders/' + id, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sku, country_code: country,...(agent?{reseller_slug:agent}:{}) }),
+      body: JSON.stringify({ sku, country_code: quoteCountry,...(agent?{reseller_slug:agent}:{}),...(publicId?{public_id:publicId}:{}) }),
     })
     if((data.reseller_slug??null)!==agent)throw new Error('Referral quote could not be verified.')
-    const result=validateOrderQuote(data,{id,sku,country,listing})
+    const result=validateOrderQuote(data,{id,sku,country:quoteCountry,listing})
     setOrder(result.order)
     if(result.priceChanged)setMessage('The price changed since you viewed this product. Review the new quote before continuing.')
     quoteAttempt.current = null
     setHistory(null)
   }
 
+  function clearHandoff(){sessionStorage.removeItem(productHandoffKey);setHandoff(null);setSharedProduct(null)}
+  async function loadSharedProduct(){
+    setSharedProduct(null)
+    if(!handoff||handoff.agent_slug!==(resellers?referral:null))throw Error('Shared product referral changed. Reopen the original product link.')
+    const data=await read('/v1/store/product-handoff?'+new URLSearchParams({public_id:handoff.public_id,country:handoff.country_code,...(handoff.agent_slug?{agent:handoff.agent_slug}:{})}))
+    if(data?.public_id!==handoff.public_id||data.country_code!==handoff.country_code||data.agent_slug!==handoff.agent_slug||data.status!=='sandbox_quote_available')throw Error('Shared product could not be verified.')
+    const source=validateCatalogPage({country_code:data.country_code,items:[data.item],next_cursor:null},handoff.country_code)
+    setCountry(handoff.country_code);setCatalog(null);setSaved(null);setSharedProduct(source)
+  }
   async function cancelQuote(){
     const data=await read('/v1/store/orders/'+encodeURIComponent(order.order_id)+'/cancel',{method:'POST'})
     if(data?.order_id!==order.order_id||data.status!=='cancelled')throw new Error('Cancellation could not be verified.')
@@ -247,6 +259,7 @@ export default function StoreAccount({ clientId }) {
     setOrder(null)
     setOrderId('')
     sessionStorage.removeItem('domislink-store-order')
+    clearHandoff()
     setCheckoutUrl(null)
     setMessage('')
     exchange.current = null
@@ -262,9 +275,14 @@ export default function StoreAccount({ clientId }) {
       <h1>Store account</h1>
       <p role="status">{busy ? 'Working…' : message}</p>
       {token && resellers && <StoreReseller busy={busy} run={run} read={read} sandboxCheckout={sandboxCheckout} finance={finance} policyOwner={policyOwner} publicCatalog={publicCatalog}/>}
-      {token && resellers && referral && <p>Referral storefront: {referral} <button type="button" disabled={busy} onClick={()=>{sessionStorage.removeItem(storeReferralKey);setReferral(null);quoteAttempt.current=null}}>Remove referral</button></p>}
+      {token && resellers && referral && <p>Referral storefront: {referral} <button type="button" disabled={busy} onClick={()=>{sessionStorage.removeItem(storeReferralKey);setReferral(null);setSharedProduct(null);quoteAttempt.current=null}}>Remove referral</button></p>}
       {enrollmentToken && <section><h2>Join Webstore</h2><p>Connect your verified DomisLink account as a buyer. This does not create a merchant account or authorize payments.</p><button type="button" disabled={busy} onClick={()=>run(joinStore)}>Join Store</button><button type="button" disabled={busy} onClick={signOut}>Cancel</button></section>}
       {!token && !enrollmentToken && <button type="button" disabled={busy} onClick={() => run(() => beginStoreSignIn(clientId))}>Sign in with DomisLink</button>}
+      {handoff&&<section><h2>Shared product</h2><p>Sign in to check current merchant approval, storefront eligibility, price and approved delivery file. No payment is made.</p>
+      {token&&<button disabled={busy||!publicCatalog||!sandboxCheckout} onClick={()=>run(loadSharedProduct)}>Check shared product</button>}
+      {sharedProduct&&<><p>{sharedProduct.items[0].title??sharedProduct.items[0].sku} · {money(sharedProduct.items[0])}</p>
+      <button disabled={busy||country!==sharedProduct.country_code||handoff.agent_slug!==(resellers?referral:null)} onClick={()=>run(()=>quote(sharedProduct.items[0].sku,sharedProduct,handoff.public_id))}>Get sandbox quote for shared product</button></>}
+      <button disabled={busy} onClick={clearHandoff}>Dismiss shared product</button></section>}
       {token && (
         <>
           <section>
