@@ -1,3 +1,4 @@
+import {selectManifestAsset,confirmManifestFile,maxAssetManifestBytes} from '../../../shared/store-asset-manifest.mjs'
 import StoreResellerReview from './StoreResellerReview.jsx'
 import StoreDraftImport from './StoreDraftImport.jsx'
 import { storeCategories } from '../../../shared/store-categories.mjs'
@@ -78,18 +79,26 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets, p
     setAssetStatus(previous=>({...previous,[item.submission_id]:status}))
   }
   async function upload(event,item) {
-    const file=new FormData(event.currentTarget).get('asset')
+    const fields=new FormData(event.currentTarget)
+    const file=fields.get('asset')
+    const register=fields.get('register')
     if (!(file instanceof File) || file.size<1 || file.size>5*1024*1024 ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(file.name)) {
       throw new Error('Choose a 1-byte to 5 MB file with a simple filename (letters, numbers, dots, underscores or hyphens).')
     }
     const status=assetStatus[item.submission_id]
     if(!status || status.latest?.decision==='pending')throw new Error('Check the latest file revision before uploading.')
+    let proof={}
+    if(register instanceof File&&register.size){
+      if(register.size>maxAssetManifestBytes)throw new Error('Inventory register exceeds 128 KB.')
+      const manifest=await confirmManifestFile(selectManifestAsset(await register.text(),item.sku),file)
+      proof={'X-Store-Asset-SKU':manifest.sku,'X-Store-Asset-SHA256':manifest.sha256,'X-Store-Asset-Bytes':String(manifest.bytes)}
+    }
     setAssetStatus(previous=>({...previous,[item.submission_id]:null}))
     await request(path+'/assets/'+encodeURIComponent(item.submission_id),{
-      method:'PUT',headers:{'Content-Type':'application/octet-stream','X-Store-Filename':file.name,'X-Store-Expected-Revision':String(status.latest?.revision??0)},body:file,
+      method:'PUT',headers:{'Content-Type':'application/octet-stream','X-Store-Filename':file.name,'X-Store-Expected-Revision':String(status.latest?.revision??0),...proof},body:file,
     })
-    setNotice('Private file revision uploaded for independent review. Previous approved versions remain intact.')
+    setNotice((proof['X-Store-Asset-SHA256']?'Inventory ZIP checksum verified. ':'')+'Private file revision uploaded for independent review. Previous approved versions remain intact.')
     await loadAssetStatus(item)
     await loadAssets()
   }
@@ -180,6 +189,7 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets, p
             {assetStatus[item.submission_id]&&<p>{assetStatus[item.submission_id].latest?('Revision '+assetStatus[item.submission_id].latest.revision+' · '+assetStatus[item.submission_id].latest.decision):'No file uploaded'}</p>}
             {assetStatus[item.submission_id]&&assetStatus[item.submission_id].latest?.decision!=='pending'&&<form onSubmit={event=>{event.preventDefault();run(()=>upload(event,item))}}>
               <label>Private digital file (max 5 MB; load latest files before revising)<input name="asset" type="file" required disabled={busy}/></label>
+              <label>Optional private inventory register CSV (checks SKU, file name, size and SHA-256 before upload)<input name="register" type="file" accept=".csv,text/csv" disabled={busy}/></label>
               <button disabled={busy}>Upload for review</button>
             </form>}</div>}
           {!item.decision && !item.withdrawn_at && <button disabled={busy} onClick={() => run(async () => {

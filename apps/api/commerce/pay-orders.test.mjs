@@ -994,6 +994,14 @@ test('private sandbox upload requires ownership and review, and only the exact m
   assert.equal((await call('owner',uploadPath,'PUT','bad',{...headers,'X-Store-Filename':'../bad'})).status,400)
   assert.equal((await call('owner',uploadPath,'PUT',new Uint8Array(5242881),headers)).status,413)
   assert.equal(objects.size,0)
+  const zipBytes=new Uint8Array([80,75,3,4,5,6])
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',zipBytes)),x=>x.toString(16).padStart(2,'0')).join('')
+  const manifestHeaders={...headers,'X-Store-Filename':'guide.zip','X-Store-Asset-SKU':'guide','X-Store-Asset-SHA256':digest,'X-Store-Asset-Bytes':String(zipBytes.length)}
+  assert.equal((await call('owner',uploadPath,'PUT',zipBytes,{...manifestHeaders,'X-Store-Asset-SKU':'wrong'})).status,404)
+  assert.equal((await call('owner',uploadPath,'PUT',zipBytes,{...manifestHeaders,'X-Store-Asset-SHA256':'0'.repeat(64)})).status,400)
+  assert.equal((await call('owner',uploadPath,'PUT',zipBytes,{...manifestHeaders,'X-Store-Asset-Bytes':'2'})).status,400)
+  assert.equal((await call('owner',uploadPath,'PUT',zipBytes,{...headers,'X-Store-Asset-SKU':'guide'})).status,400)
+  assert.equal(objects.size,0)
   const attempts=await Promise.all([
     call('owner',uploadPath,'PUT','guide content',headers),
     call('owner',uploadPath,'PUT','guide content',headers),
@@ -1032,7 +1040,7 @@ test('private sandbox upload requires ownership and review, and only the exact m
   assert.equal(sql.prepare("SELECT sandbox_asset_revision FROM central_pay_orders WHERE order_id='before-revision'").get().sandbox_asset_revision,1)
   const revisionHeaders=n=>({...headers,'X-Store-Expected-Revision':String(n)})
   const decisionHeaders={'Content-Type':'application/json'}
-  assert.equal((await call('owner',uploadPath,'PUT','bad revision',revisionHeaders(1))).status,200)
+  assert.equal((await call('owner',uploadPath,'PUT',zipBytes,{...manifestHeaders,'X-Store-Expected-Revision':'1'})).status,200)
   assert.equal((await call('reviewer',reviewPath+'/2','PUT',JSON.stringify({decision:'rejected'}),decisionHeaders)).status,200)
   assert.equal((await call('owner',uploadPath,'PUT','stale',revisionHeaders(1))).status,404)
   assert.equal((await call('owner',uploadPath,'PUT','new approved content',revisionHeaders(2))).status,200)

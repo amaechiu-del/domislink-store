@@ -1,3 +1,4 @@
+import {assetSha256} from '../../../shared/store-asset-manifest.mjs'
 const MAX_BYTES=5*1024*1024
 const safeFilename=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const owner=`EXISTS(SELECT 1 FROM store_merchant_owners WHERE tenant_id=submission.tenant_id
@@ -37,23 +38,31 @@ export async function uploadMerchantAsset(db,files,identity,merchantId,submissio
   if (!safeFilename.test(filename??'')) throw new Error('invalid_order')
   const raw=request.headers.get('X-Store-Expected-Revision')??'0'
   if(!/^(0|[1-9][0-9]{0,5})$/.test(raw)) throw new Error('invalid_order')
+  const manifestSku=request.headers.get('X-Store-Asset-SKU')
+  const manifestHash=request.headers.get('X-Store-Asset-SHA256')
+  const manifestSize=request.headers.get('X-Store-Asset-Bytes')
+  const hasManifest=[manifestSku,manifestHash,manifestSize].some(value=>value!==null)
+  if(hasManifest&&(!safeFilename.test(manifestSku??'')||!filename.toLowerCase().endsWith('.zip')||
+    !/^[a-f0-9]{64}$/.test(manifestHash??'')||!/^[1-9][0-9]{0,6}$/.test(manifestSize??'')||
+    Number(manifestSize)>MAX_BYTES))throw new Error('invalid_order')
   const expected=Number(raw)
   const scope=[identity.tenantId,merchantId,submissionId,identity.buyerSubject,expected]
   const allowed=()=>db.prepare(`SELECT 1 FROM store_catalog_submissions AS submission
-    WHERE tenant_id=? AND merchant_id=? AND submission_id=? AND ${uploadable}`).bind(...scope).first()
+    WHERE tenant_id=? AND merchant_id=? AND submission_id=? AND ${uploadable} AND (? IS NULL OR sku=?)`).bind(...scope,manifestSku,manifestSku).first()
   if(!await allowed()) return null
   const bytes=await readLimited(request)
+  if(hasManifest&&(bytes.byteLength!==Number(manifestSize)||await assetSha256(bytes)!==manifestHash))throw new Error('invalid_order')
   if(!await allowed()) return null
   // Never accept a caller-supplied object key. Unique immutable private object.
   const key='merchant-sandbox/'+crypto.randomUUID()
-  const object=await files.put(key,bytes,{httpMetadata:{contentType:'application/octet-stream'},onlyIf:{etagDoesNotMatch:'*'}})
+  const object=await files.put(key,bytes,{httpMetadata:{contentType:'application/octet-stream'},onlyIf:{etagDoesNotMatch:'*'},...(hasManifest?{customMetadata:{sha256:manifestHash}}:{})})
   if(!object?.etag) throw new Error('asset_storage_unavailable')
   const saved=await db.prepare(`INSERT INTO store_merchant_asset_revisions
     (tenant_id,merchant_id,submission_id,revision,object_key,object_etag,filename,size_bytes,uploaded_by)
     SELECT tenant_id,merchant_id,submission_id,?,?,?,?,?,?
-    FROM store_catalog_submissions AS submission WHERE tenant_id=? AND merchant_id=? AND submission_id=? AND ${uploadable}
+    FROM store_catalog_submissions AS submission WHERE tenant_id=? AND merchant_id=? AND submission_id=? AND ${uploadable} AND (? IS NULL OR sku=?)
     ON CONFLICT DO NOTHING RETURNING ${fields}`)
-    .bind(expected+1,key,object.etag,filename,bytes.byteLength,identity.buyerSubject,...scope).first()
+    .bind(expected+1,key,object.etag,filename,bytes.byteLength,identity.buyerSubject,...scope,manifestSku,manifestSku).first()
   // If a concurrent upload won, delete only this request's newly generated key.
   // On an ambiguous DB failure preserve the object, never delete an accepted file.
   if(!saved) await files.delete(key)

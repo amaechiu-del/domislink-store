@@ -26,7 +26,7 @@ export function validateDraftBatch(rows){
 
 // RFC-style CSV records: quoted commas, escaped quotes, CRLF and embedded newlines.
 // Newlines inside product fields are rejected by the common field validator.
-function csvRecords(text){
+export function csvRecords(text){
  const records=[];let record=[],field='',quoted=false,closed=false
  const cell=()=>{record.push(field);field='';closed=false}
  const end=()=>{cell();records.push(record);record=[]}
