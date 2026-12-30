@@ -1,3 +1,5 @@
+import {serviceSkus} from '../../../shared/store-service-products.mjs'
+const serviceMarks=serviceSkus.map(()=>'?').join(',')
 export const resellerSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 export const validResellerSlug = value => typeof value === 'string' &&
  value.length >= 3 && value.length <= 40 && resellerSlug.test(value)
@@ -55,10 +57,25 @@ export async function resellerSales(db,identity,finance=false){
 
 const publicId=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const curationOutput='curated_public_ids,curation_revision'
-const curationView=row=>row?{public_ids:JSON.parse(row.curated_public_ids),revision:row.curation_revision}:null
+const curationView=row=>{
+ if(!row)return null
+ const public_ids=JSON.parse(row.curated_public_ids),details=JSON.parse(row.selected_items??'[]')
+ const byId=new Map(details.map(item=>[item.public_id,item]))
+ return {public_ids,revision:row.curation_revision,selected_items:(public_ids??[]).map(id=>{
+  const item=byId.get(id)
+  return item?.title!==null&&typeof item?.title==='string'?{public_id:id,available:true,title:item.title}:{public_id:id,available:false}
+ })}
+}
+
 export async function readResellerCuration(db,identity){
- return curationView(await db.prepare(`SELECT ${curationOutput} FROM store_reseller_storefronts
- WHERE tenant_id=? AND agent_subject=? AND state='approved'`).bind(identity.tenantId,identity.buyerSubject).first())
+ return curationView(await db.prepare(`SELECT ${curationOutput},
+ (SELECT json_group_array(json_object('public_id',chosen.value,'title',s.title))
+ FROM json_each(agent.curated_public_ids) chosen
+ LEFT JOIN store_catalog_submissions s ON s.tenant_id=agent.tenant_id AND s.public_id=chosen.value
+ AND s.public_visible=1 AND s.public_consent=1 AND s.decision='approved' AND s.withdrawn_at IS NULL
+ AND UPPER(s.sku) NOT IN (${serviceMarks})
+ AND EXISTS(SELECT 1 FROM store_merchant_owners o WHERE o.tenant_id=s.tenant_id AND o.merchant_id=s.merchant_id AND o.active=1)) AS selected_items
+ FROM store_reseller_storefronts agent WHERE tenant_id=? AND agent_subject=? AND state='approved'`).bind(...serviceSkus,identity.tenantId,identity.buyerSubject).first())
 }
 export async function saveResellerCuration(db,identity,input){
  const {public_ids,expected_revision}=input
@@ -66,12 +83,14 @@ export async function saveResellerCuration(db,identity,input){
  (public_ids!==null&&(!Array.isArray(public_ids)||!public_ids.length||public_ids.length>20||
   new Set(public_ids).size!==public_ids.length||public_ids.some(id=>typeof id!=='string'||!publicId.test(id)))))throw new Error('invalid_order')
  const encoded=public_ids===null?null:JSON.stringify(public_ids)
- return curationView(await db.prepare(`UPDATE store_reseller_storefronts AS agent
+ const saved=await db.prepare(`UPDATE store_reseller_storefronts AS agent
  SET curated_public_ids=?,curation_revision=curation_revision+1
  WHERE tenant_id=? AND agent_subject=? AND state='approved' AND curation_revision=?
  AND NOT EXISTS(SELECT 1 FROM json_each(?) chosen WHERE NOT EXISTS(
  SELECT 1 FROM store_catalog_submissions s WHERE s.tenant_id=agent.tenant_id AND s.public_id=chosen.value
  AND s.public_visible=1 AND s.public_consent=1 AND s.decision='approved' AND s.withdrawn_at IS NULL
+ AND UPPER(s.sku) NOT IN (${serviceMarks})
  AND EXISTS(SELECT 1 FROM store_merchant_owners o WHERE o.tenant_id=s.tenant_id AND o.merchant_id=s.merchant_id AND o.active=1)))
- RETURNING ${curationOutput}`).bind(encoded,identity.tenantId,identity.buyerSubject,expected_revision,encoded).first())
+ RETURNING ${curationOutput}`).bind(encoded,identity.tenantId,identity.buyerSubject,expected_revision,encoded,...serviceSkus).first()
+ return saved?readResellerCuration(db,identity):null
 }

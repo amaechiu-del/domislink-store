@@ -1,4 +1,11 @@
+import {validStoreReferral} from './store-session.js'
 import {isStoreCategory} from '../../../shared/store-categories.mjs'
+export function parseStorefrontQuery(query){
+ const values=query.getAll('agent')
+ if(!values.length)return {agent:null,invalid:false}
+ if(values.length!==1||!validStoreReferral(values[0]))return {agent:null,invalid:true}
+ return {agent:values[0],invalid:false}
+}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 export function validatePublicCatalog(page,country,prior=null,agent=null){
  if(!page||page.country_code!==country||page.checkout_enabled!==false||!Array.isArray(page.items)||

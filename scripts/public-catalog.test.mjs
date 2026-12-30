@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {validatePublicCatalog,fetchPublicCatalog} from '../apps/web/src/public-catalog.js'
+import {validatePublicCatalog,fetchPublicCatalog,parseStorefrontQuery} from '../apps/web/src/public-catalog.js'
 const id=crypto.randomUUID()
 const item={public_id:id,title:'Guide',category:'books',description:'Approved',amount_minor:2000,currency:'NGN'}
 const page={country_code:'NG',items:[item],next_cursor:null,checkout_enabled:false}
@@ -17,4 +17,10 @@ test('public catalog rejects HTML fallbacks and uses no cookies or offline cache
   assert.equal(options.credentials,'omit')
   return Response.json(page)
  }),page)
+})
+
+test('shared storefront link accepts exactly one valid agent and rejects ambiguous or forged values',()=>{
+ assert.deepEqual(parseStorefrontQuery(new URLSearchParams()),{agent:null,invalid:false})
+ assert.deepEqual(parseStorefrontQuery(new URLSearchParams('agent=lagos-agent')),{agent:'lagos-agent',invalid:false})
+ for(const query of ['agent=lagos-agent&agent=other-agent','agent=','agent=../bad','agent=UPPER'])assert.deepEqual(parseStorefrontQuery(new URLSearchParams(query)),{agent:null,invalid:true})
 })
