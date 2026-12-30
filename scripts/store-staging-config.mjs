@@ -12,6 +12,10 @@ export function createStagingConfig(input, apiDir) {
   const { accountId, workerName, databaseName, databaseId, bucketName, payService,
     tenantId, oidcClientId, payClientId } = input ?? {}
   const sandboxCheckout = input?.enableSandboxCheckout === true
+  const pilotFinance=input?.enableResellerFinance===true
+  if(pilotFinance&&(!sandboxCheckout||input?.enableResellers!==true||!identifier(input.resellerPolicyOwnerSubject)))throw new Error('Pilot finance requires sandbox, reseller enablement and an explicitly configured owner subject')
+  const pilotReady=input?.enablePilotReadiness===true
+  if(pilotReady&&(!pilotFinance||input?.enableMerchantAssets!==true))throw new Error('Pilot readiness requires all isolated pilot flags')
   const registryEnabled=input?.enableRegistry===true
   const communicationsEnabled=input?.enableCommunications===true
   if(communicationsEnabled && (!stagingName(input.communicationsService)||
@@ -41,7 +45,7 @@ export function createStagingConfig(input, apiDir) {
       assets: {
         directory: resolve(apiDir, '../web/dist'),
         not_found_handling: 'single-page-application',
-        run_worker_first: ['/v1/store/*', '/health', '/ready', '/ready/account'],
+        run_worker_first: ['/v1/store/*', '/health', '/ready', '/ready/account', '/ready/pilot'],
       },
     } : {}),
     vars: {
@@ -50,6 +54,10 @@ export function createStagingConfig(input, apiDir) {
       ...(sandboxCheckout ? { PAY_CLIENT_ID: payClientId } : {}),
       STORE_CHECKOUT_MODE: sandboxCheckout ? 'sandbox' : 'disabled',
       STORE_REFUND_SWEEP_ENABLED: 'false',
+      STORE_PILOT_READINESS_ENABLED: pilotReady?'true':'false',
+      STORE_RESELLERS_ENABLED: input?.enableResellers===true?'true':'false',
+      STORE_RESELLER_FINANCE_ENABLED: pilotFinance?'true':'false',
+      ...(pilotFinance?{STORE_RESELLER_POLICY_OWNER_SUBJECT:input.resellerPolicyOwnerSubject}:{}),
       STORE_PUBLIC_CATALOG_ENABLED: input.enablePublicCatalog===true?'true':'false',
       STORE_BUYER_ENROLLMENT_ENABLED: input.enableBuyerEnrollment === true ? 'true' : 'false',
       ...(communicationsEnabled?{STORE_COMMUNICATIONS_ENABLED:'true',STORE_COMMUNICATIONS_AUDIENCE:input.communicationsAudience}:{}),
