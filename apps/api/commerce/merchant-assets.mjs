@@ -60,6 +60,18 @@ export async function uploadMerchantAsset(db,files,identity,merchantId,submissio
   return saved
 }
 
+// Single-submission metadata, including an explicit empty state, without storage identifiers.
+export async function merchantAssetStatus(db,identity,merchantId,submissionId,country){
+ const row=await db.prepare(`SELECT asset.revision,asset.filename,asset.size_bytes,asset.decision
+ FROM store_catalog_submissions AS submission
+ LEFT JOIN store_merchant_asset_revisions AS asset ON asset.tenant_id=submission.tenant_id
+ AND asset.merchant_id=submission.merchant_id AND asset.submission_id=submission.submission_id
+ WHERE submission.tenant_id=? AND submission.merchant_id=? AND submission.submission_id=? AND submission.country_code=?
+ AND submission.decision='approved' AND submission.withdrawn_at IS NULL AND ${owner}
+ ORDER BY asset.revision DESC LIMIT 1`).bind(identity.tenantId,merchantId,submissionId,country,identity.buyerSubject).first()
+ return row?{latest:row.revision===null?null:row}:null
+}
+
 export async function listMerchantAssets(db,identity,merchantId,country,after) {
   const {results}=await db.prepare(`SELECT asset.submission_id,asset.revision,asset.filename,asset.size_bytes,asset.uploaded_at,asset.decision,asset.reviewed_at
     FROM store_merchant_asset_revisions AS asset JOIN store_catalog_submissions AS submission USING(tenant_id,merchant_id,submission_id)

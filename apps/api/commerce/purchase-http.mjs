@@ -7,7 +7,7 @@ import { isStoreCategory } from '../../../shared/store-categories.mjs'
 import {listSavedProducts,saveProduct,removeProduct} from './saved-products.mjs'
 import { preferencesResponse } from './store-preferences.mjs'
 import { merchantDashboard, listMerchantFulfillment } from './merchant-dashboard.mjs'
-import { uploadMerchantAsset,listMerchantAssets,listAssetReviews,inspectMerchantAsset,decideMerchantAsset } from './merchant-assets.mjs'
+import { uploadMerchantAsset,merchantAssetStatus,listMerchantAssets,listAssetReviews,inspectMerchantAsset,decideMerchantAsset } from './merchant-assets.mjs'
 import { listManagedMerchants, changeMerchantAccess } from './merchant-access.mjs'
 import { listOwnApplications, submitMerchantApplication, listMerchantReviewQueue, decideMerchantApplication } from './merchant-onboarding.mjs'
 import { listApprovedSandboxSubmissions, listReviewQueue, listSandboxCatalogAudit, pauseSandboxCatalogItem, publishSandboxCatalogItem, recordPayCatalogMatch, recordReviewDecision } from './catalog-review.mjs'
@@ -103,7 +103,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
       'reseller-enrollment':['GET','POST'], 'reseller-sales':['GET'],'reseller-curation':['GET','PUT'], 'reseller-policy':['GET','POST'],'reseller-ledger':['GET'], 'reseller-reviews':reseller?.[2]?['PUT']:['GET'],
       'public-review':publicReview?.[1]?['PUT']:['GET'],'public-consent':['PUT'], 'saved-products':savedProducts?.[1]?['PUT','DELETE']:['GET'], preferences: ['GET','PUT'], claim: ['POST'], fulfill: ['POST'], cancel:['POST'], checkout: ['POST'], order: ['GET', 'PUT'], 'draft-import':['POST'], drafts: ['GET', 'PUT'], inventory: ['PUT'],
       submissions: merchant?.[3] ? ['DELETE'] : ['GET', 'POST'],
-      assets: merchant?.[3] ? ['PUT'] : ['GET'], 'asset-review': assetReview?.[1] ? ['GET','PUT'] : ['GET'],
+      assets: merchant?.[3] ? ['GET','PUT'] : ['GET'], 'asset-review': assetReview?.[1] ? ['GET','PUT'] : ['GET'],
       management: management?.[1] ? ['PUT'] : ['GET'], applications: ['GET','POST'], 'application-review': applicationReview?.[1] ? ['PUT'] : ['GET'],
       review: review?.[1] ? ['PUT'] : ['GET'],
     }[action] ?? ['GET']
@@ -119,7 +119,9 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
     if(action==='draft-import'){if(url.search)return reply(400)}
     else if(reseller){
       const values=url.searchParams.getAll('after')
-      if([...url.searchParams.keys()].some(key=>key!=='after')||values.length>1||
+      const states=url.searchParams.getAll('state')
+      if(states.length && (action!=='reseller-reviews'||reseller[2]||states.length!==1||!['pending','approved','rejected','suspended'].includes(states[0])))return reply(400)
+      if([...url.searchParams.keys()].some(key=>key!=='after'&&key!=='state')||values.length>1||
         (values.length && (!['reseller-reviews','reseller-ledger'].includes(action)||reseller[2]||(action==='reseller-reviews'?!validResellerSlug(values[0]):values[0].length>128))))return reply(400)
       if(reseller[2]&&!validResellerSlug(reseller[2]))return reply(400)
       after=values[0]??''
@@ -171,7 +173,14 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         return dashboard ? json(dashboard) : reply(404)
       }
       if (action === 'assets') {
-        if (request.method==='GET') return json(await listMerchantAssets(db,identity,merchant[1],countryCode,after))
+        if (request.method==='GET') {
+          if(merchant[3]){
+            if(after || [...url.searchParams.keys()].some(key=>key!=='country'))return reply(400)
+            const status=await merchantAssetStatus(db,identity,merchant[1],merchant[3],countryCode)
+            return status?json(status):reply(404)
+          }
+          return json(await listMerchantAssets(db,identity,merchant[1],countryCode,after))
+        }
         const saved=await uploadMerchantAsset(db,files,identity,merchant[1],merchant[3],request)
         return saved?json(saved):reply(404)
       }
@@ -244,7 +253,7 @@ export function createPurchaseHandler({ db, pay, files, authenticate, sandboxChe
         return entry?json(entry):reply(409)
       }
       if(action==='reseller-reviews'){
-        if(!reseller[2])return json(await pendingResellers(db,identity,after))
+        if(!reseller[2])return json(await pendingResellers(db,identity,after,url.searchParams.get('state')??'pending'))
         const entry=await decideReseller(db,identity,reseller[2],await readStoreJson(request))
         return entry?json(entry):reply(404)
       }

@@ -1,3 +1,4 @@
+import StoreResellerReview from './StoreResellerReview.jsx'
 import StoreDraftImport from './StoreDraftImport.jsx'
 import { storeCategories } from '../../../shared/store-categories.mjs'
 import { useState } from 'react'
@@ -15,6 +16,7 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets, p
   const [notice, setNotice] = useState('')
   const [dashboard,setDashboard]=useState(null)
   const [assets,setAssets]=useState(null)
+  const [assetStatus,setAssetStatus]=useState({})
   const [fulfillment,setFulfillment]=useState(null)
   const path = '/v1/store/merchants/' + encodeURIComponent(merchant)
   const code = country.toUpperCase()
@@ -70,16 +72,25 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets, p
     const page=await read(path+'/assets?'+new URLSearchParams({country:code,after}))
     setAssets(previous=>after?{...page,items:[...previous.items,...page.items]}:page)
   }
+  async function loadAssetStatus(item){
+    setAssetStatus(previous=>({...previous,[item.submission_id]:null}))
+    const status=await read(path+'/assets/'+encodeURIComponent(item.submission_id)+'?'+new URLSearchParams({country:code}))
+    setAssetStatus(previous=>({...previous,[item.submission_id]:status}))
+  }
   async function upload(event,item) {
     const file=new FormData(event.currentTarget).get('asset')
     if (!(file instanceof File) || file.size<1 || file.size>5*1024*1024 ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(file.name)) {
       throw new Error('Choose a 1-byte to 5 MB file with a simple filename (letters, numbers, dots, underscores or hyphens).')
     }
+    const status=assetStatus[item.submission_id]
+    if(!status || status.latest?.decision==='pending')throw new Error('Check the latest file revision before uploading.')
+    setAssetStatus(previous=>({...previous,[item.submission_id]:null}))
     await request(path+'/assets/'+encodeURIComponent(item.submission_id),{
-      method:'PUT',headers:{'Content-Type':'application/octet-stream','X-Store-Filename':file.name,'X-Store-Expected-Revision':String(assets?.items.find(asset=>asset.submission_id===item.submission_id)?.revision??0)},body:file,
+      method:'PUT',headers:{'Content-Type':'application/octet-stream','X-Store-Filename':file.name,'X-Store-Expected-Revision':String(status.latest?.revision??0)},body:file,
     })
     setNotice('Private file revision uploaded for independent review. Previous approved versions remain intact.')
+    await loadAssetStatus(item)
     await loadAssets()
   }
 
@@ -87,7 +98,7 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets, p
     <div>
       <h3>Catalog for {merchant}</h3>
       <label>Merchant catalog country <input maxLength={2} value={country} disabled={busy}
-        onChange={event => { setCountry(event.target.value); setEditing(null); setFormRevision(value=>value+1); setDrafts(null); setSubmissions(null); setDashboard(null); setAssets(null); setFulfillment(null); setNotice('') }} /></label>
+        onChange={event => { setCountry(event.target.value); setEditing(null); setFormRevision(value=>value+1); setDrafts(null); setSubmissions(null); setDashboard(null); setAssets(null); setAssetStatus({}); setFulfillment(null); setNotice('') }} /></label>
       <h3>Merchant dashboard</h3>
       <button disabled={busy} onClick={()=>run(()=>loadFulfillment())}>Load order fulfillment</button>
       {fulfillment && <ul>{fulfillment.items.map(item=><li key={item.order_id}>
@@ -165,10 +176,12 @@ function CatalogMerchant({ merchant, busy, run, read, request, merchantAssets, p
             })}>{item.public_consent===1?'Withdraw public consent':'Allow public display of product details and price'}</button>
           </div>}
           {merchantAssets && item.decision==='approved' && !item.withdrawn_at &&
-            <form onSubmit={event=>{event.preventDefault();run(()=>upload(event,item))}}>
+            <div><button disabled={busy} onClick={()=>run(()=>loadAssetStatus(item))}>Check file revision</button>
+            {assetStatus[item.submission_id]&&<p>{assetStatus[item.submission_id].latest?('Revision '+assetStatus[item.submission_id].latest.revision+' · '+assetStatus[item.submission_id].latest.decision):'No file uploaded'}</p>}
+            {assetStatus[item.submission_id]&&assetStatus[item.submission_id].latest?.decision!=='pending'&&<form onSubmit={event=>{event.preventDefault();run(()=>upload(event,item))}}>
               <label>Private digital file (max 5 MB; load latest files before revising)<input name="asset" type="file" required disabled={busy}/></label>
               <button disabled={busy}>Upload for review</button>
-            </form>}
+            </form>}</div>}
           {!item.decision && !item.withdrawn_at && <button disabled={busy} onClick={() => run(async () => {
             await read(path + '/submissions/' + encodeURIComponent(item.submission_id), { method: 'DELETE' })
             setNotice('Submission withdrawn.')
@@ -452,7 +465,7 @@ function PublicCatalogReviewer({busy,run,read}){
  </div>
 }
 
-export default function StoreMerchant({ busy, run, read, request, sandboxCheckout, merchantAssets, publicCatalog }) {
+export default function StoreMerchant({ busy, run, read, request, sandboxCheckout, merchantAssets, publicCatalog, resellers }) {
   const [access, setAccess] = useState(null)
   const [merchant, setMerchant] = useState('')
   const [ecosystem,setEcosystem]=useState(null)
@@ -496,6 +509,7 @@ export default function StoreMerchant({ busy, run, read, request, sandboxCheckou
             unavailable:'Communications consent could not be verified.'}[communications.communications]??'Consent unverified.')}</p>}
         <p>Consent preflight only. No emails are sent.</p>
       </div>}
+      {access?.reviewer && resellers && <StoreResellerReview busy={busy} run={run} read={read}/>}
       {access?.reviewer && <MerchantManagement busy={busy} run={run} read={read} />}
       {access?.reviewer && merchantAssets && <AssetReviewer busy={busy} run={run} read={read} request={request} />}
       {access?.reviewer && <CatalogReviewer busy={busy} run={run} read={read} />}

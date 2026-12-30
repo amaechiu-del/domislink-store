@@ -18,10 +18,10 @@ const isReviewer = `EXISTS (SELECT 1 FROM store_catalog_reviewers
  WHERE tenant_id=store_reseller_storefronts.tenant_id AND buyer_subject=? AND active=1)
  AND agent_subject<>?`
 
-export async function pendingResellers(db, identity, after) {
+export async function pendingResellers(db, identity, after, state='pending') {
  const {results} = await db.prepare(`SELECT ${output} FROM store_reseller_storefronts WHERE tenant_id=?
- AND state='pending' AND slug>? AND ${isReviewer} ORDER BY slug LIMIT 26`)
- .bind(identity.tenantId,after,identity.buyerSubject,identity.buyerSubject).all()
+ AND state=? AND slug>? AND ${isReviewer} ORDER BY slug LIMIT 26`)
+ .bind(identity.tenantId,state,after,identity.buyerSubject,identity.buyerSubject).all()
  const items=results.slice(0,25)
  return {items,next_cursor:results.length>25?items.at(-1).slug:null}
 }

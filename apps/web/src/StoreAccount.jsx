@@ -364,7 +364,7 @@ export default function StoreAccount({ clientId }) {
             )}
           </section>
           <StorePreferences busy={busy} run={run} read={read} onSelection={adoptPreferences}/>
-          <StoreMerchant busy={busy} run={run} read={read} request={(path,options)=>storeRequest(token,path,options)} sandboxCheckout={sandboxCheckout} merchantAssets={merchantAssets} publicCatalog={publicCatalog} />
+          <StoreMerchant busy={busy} run={run} read={read} request={(path,options)=>storeRequest(token,path,options)} sandboxCheckout={sandboxCheckout} merchantAssets={merchantAssets} publicCatalog={publicCatalog} resellers={resellers} />
           <section>
             <h2>My downloads</h2>
             <button disabled={busy} onClick={() => run(() => loadPurchases())}>Load downloads</button>

@@ -985,6 +985,11 @@ test('private sandbox upload requires ownership and review, and only the exact m
   const reviewPath='merchant-asset-reviews/merchant-a/'+sid
   const call=(token,path,method='GET',body,extra={})=>handler(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+token,...extra},...(body===undefined?{}:{body})}))
   const headers={'Content-Type':'application/octet-stream','X-Store-Filename':'guide.pdf'}
+  const statusPath=uploadPath+'?country=NG'
+  assert.deepEqual(await (await call('owner',statusPath)).json(),{latest:null})
+  for(const actor of ['other','foreign','reviewer','buyer'])assert.equal((await call(actor,statusPath)).status,404)
+  assert.equal((await call('owner',uploadPath+'?country=US')).status,404)
+  assert.equal((await call('owner',statusPath+'&after=x')).status,400)
   assert.equal((await call('other',uploadPath,'PUT','bad',headers)).status,404)
   assert.equal((await call('owner',uploadPath,'PUT','bad',{...headers,'X-Store-Filename':'../bad'})).status,400)
   assert.equal((await call('owner',uploadPath,'PUT',new Uint8Array(5242881),headers)).status,413)
@@ -998,6 +1003,7 @@ test('private sandbox upload requires ownership and review, and only the exact m
   assert.deepEqual(Object.keys(await uploaded.json()).sort(),['decision','filename','reviewed_at','revision','size_bytes','submission_id','uploaded_at'])
   assert.equal((await call('owner',uploadPath,'PUT','replacement',headers)).status,404)
   assert.equal(objects.size,1)
+  assert.deepEqual(await (await call('owner',statusPath)).json(),{latest:{revision:1,filename:'guide.pdf',size_bytes:13,decision:'pending'}})
   const sale={...request,sku:'guide',sandboxCheckout:true}
   await createPayOrder(db,sale)
   sql.exec("UPDATE central_pay_orders SET central_intent_id='intent-guide'")
@@ -1489,4 +1495,24 @@ test('atomic bulk merchant draft import previews, protects existing catalog and 
  assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_catalog').get().n,3)
  assert.equal((await call('commit',[row],'other-owner')).status,200)
  assert.equal(sql.prepare('SELECT COUNT(*) n FROM store_catalog_drafts WHERE tenant_id=?').get('tenant-b').n,1)
+})
+
+
+test('agent review HTTP filters allowed states and protects independent tenant reviewer access',async t=>{
+ const {db,sql}=fixture(t)
+ sql.exec("INSERT INTO store_catalog_reviewers VALUES('tenant-a','reviewer',1),('tenant-a','agent',1),('tenant-b','foreign',1)")
+ const handle=createPurchaseHandler({db,resellers:true,authenticate:async token=>({tenantId:token==='foreign'?'tenant-b':'tenant-a',buyerSubject:token})})
+ const call=(token,path,method='GET',data)=>handle(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})}))
+ const queue='reseller-reviews'
+ assert.equal((await call('agent','reseller-enrollment','POST',{slug:'lagos-agent'})).status,200)
+ assert.equal((await (await call('reviewer',queue)).json()).items.length,1)
+ for(const actor of ['agent','foreign','buyer'])assert.equal((await (await call(actor,queue+'?state=pending')).json()).items.length,0)
+ assert.equal((await call('reviewer',queue+'?state=approved&state=pending')).status,400)
+ assert.equal((await call('reviewer',queue+'?state=all')).status,400)
+ assert.equal((await call('agent',queue+'/lagos-agent','PUT',{state:'approved'})).status,404)
+ assert.equal((await call('reviewer',queue+'/lagos-agent','PUT',{state:'approved'})).status,200)
+ assert.equal((await (await call('reviewer',queue+'?state=approved')).json()).items.length,1)
+ assert.equal((await call('reviewer',queue+'/lagos-agent','PUT',{state:'suspended'})).status,200)
+ assert.equal((await (await call('reviewer',queue+'?state=suspended')).json()).items.length,1)
+ assert.equal((await (await call('reviewer',queue+'?state=approved')).json()).items.length,0)
 })
