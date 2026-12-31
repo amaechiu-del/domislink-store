@@ -1,0 +1,22 @@
+.launch-account-link{color:inherit;font-weight:700;text-decoration:none;white-space:nowrap}
+.launch-account-link:hover,.launch-account-link:focus-visible{text-decoration:underline}
+.launch-hero-visual{min-width:0;padding:clamp(1rem,4vw,4rem);display:grid;place-items:center;background:#e5e9df;border-radius:1.1rem}
+.launch-hero-shape{width:100%;max-width:25rem;min-height:20rem;display:flex;flex-direction:column;justify-content:center;padding:2rem;color:#fff;background:#28483f;border-radius:.8rem;box-shadow:0 18px 45px #20372a30}
+.launch-hero-shape>span{font-size:.8rem;letter-spacing:.14em}
+.launch-hero-shape>strong{font-size:clamp(2rem,4vw,3.5rem);line-height:1.1;margin:1rem 0}
+.launch-hero-shape>small{font-size:1rem;color:#e2e8c9}
+.launch-hero-tags{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.5rem}
+.launch-hero-tags>span{border:1px solid #ffffff60;border-radius:20px;padding:.4rem .7rem;font-size:.75rem}
+.launch-card{min-width:0;display:flex;flex-direction:column;gap:.8rem}
+.launch-product-art{position:relative;min-height:9rem;display:flex;flex-direction:column;justify-content:center;align-items:center;border-radius:.7rem;color:#fff;overflow:hidden;padding:1.75rem .7rem .7rem}
+.launch-product-art>strong{font-size:2.75rem;letter-spacing:.14em;line-height:1}
+.launch-product-art>small{margin-top:.5rem;font-size:.8rem}
+.launch-art-invoice{background:#274b5d}.launch-art-bookkeeping{background:#495a37}.launch-art-plan{background:#654d3b}.launch-art-inventory{background:#494c70}
+.launch-badge{position:absolute;top:.55rem;left:.55rem;font-size:.66rem;letter-spacing:.07em;background:#fff;color:#233b50;padding:.25rem .4rem;border-radius:.25rem;font-weight:700}
+.launch-sku{font-size:.75rem;letter-spacing:.04em;overflow-wrap:anywhere}
+.launch-description{line-height:1.5;font-size:.93rem;margin:0}
+.launch-card-footer{margin-top:auto;display:flex;flex-wrap:wrap;justify-content:space-between;gap:.45rem;font-size:.78rem;border-top:1px solid #d6d8cf;padding-top:.65rem}
+.launch-card-footer strong{color:#535343}
+@media(max-width:600px){.launch-hero-visual{padding:1rem}.launch-hero-shape{min-height:14rem;padding:1.2rem}.launch-account-link{white-space:normal;font-size:.8rem}}
+
+.launch-art-marketing{background:#813f55}.launch-art-church{background:#5a416c}.launch-art-customers{background:#185b63}.launch-art-cashflow{background:#3e5931}.launch-art-merchant{background:#73502b}

@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {orderTotal} from './totals.mjs';
+const p={enabled:true,amount_minor:2500,currency:'NGN',merchant_id:'m1'};
+const catalog=new Map([['a',p],['b',{...p,merchant_id:'m2'}]]);
+test('authoritative price ignores client amount',()=>assert.deepEqual(orderTotal([{id:'a',quantity:2,amount_minor:1}],catalog),{amount_minor:5000,currency:'NGN',merchant_id:'m1'}));
+test('reject duplicate lines',()=>assert.throws(()=>orderTotal([{id:'a',quantity:1},{id:'a',quantity:1}],catalog)));
+test('reject mixed merchants',()=>assert.throws(()=>orderTotal([{id:'a',quantity:1},{id:'b',quantity:1}],catalog)));
+test('reject unknown products',()=>assert.throws(()=>orderTotal([{id:'z',quantity:1}],catalog)));
+test('reject invalid quantity',()=>assert.throws(()=>orderTotal([{id:'a',quantity:-1}],catalog)));
+test('reject overflow',()=>assert.throws(()=>orderTotal([{id:'a',quantity:2}],new Map([['a',{...p,amount_minor:Number.MAX_SAFE_INTEGER}]]))));

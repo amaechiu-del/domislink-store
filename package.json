@@ -3,17 +3,26 @@
   "version": "0.0.0",
   "private": true,
   "engines": {
-    "node": ">=18.0.0",
+    "node": "^20.19.0 || >=22.12.0",
     "npm": ">=9.0.0"
   },
   "scripts": {
-    "dev": "concurrently --kill-others --raw \"npm run dev --prefix apps/web\" \"npm run dev --prefix apps/api\" \"npm run dev --prefix apps/pocketbase\"",
-    "build": "concurrently --raw \"npm run build --prefix apps/web\" \"npm run build --prefix apps/api\"",
-    "start": "concurrently --kill-others --raw \"npm run start --prefix apps/api\" \"npm run start --prefix apps/pocketbase\"",
-    "lint": "concurrently --raw \"npm run lint --prefix apps/web\" \"npm run lint --prefix apps/api\"",
-    "type-check": "concurrently --raw \"npm run type-check --prefix apps/web\" \"npm run type-check --prefix apps/api\" 2>/dev/null || true",
-    "test": "concurrently --raw \"npm run test --prefix apps/web\" \"npm run test --prefix apps/api\" 2>/dev/null || true",
-    "clean": "rm -rf node_modules apps/*/node_modules apps/*/dist apps/*/build"
+    "dev": "npm run dev --workspace web",
+    "build": "npm run build:pages:preview",
+    "start": "npm run preview --workspace web",
+    "lint": "npm run lint --workspace web",
+    "type-check": "concurrently --raw \"npm run type-check --prefix apps/web\" \"npm run type-check --prefix apps/api\"",
+    "test": "npm run test:commerce && npm run test:pages && npm run test:release",
+    "clean": "rm -rf node_modules apps/*/node_modules apps/*/dist apps/*/build",
+    "build:preview": "npm run build --workspace web",
+    "test:commerce": "node --test apps/api/commerce/*.test.mjs",
+    "test:pages": "node --test scripts/verify-pages-preview.test.mjs scripts/verify-cloudflare-only.test.mjs scripts/webstore-pwa.test.mjs scripts/catalog-region.test.mjs scripts/store-session.test.mjs scripts/public-catalog.test.mjs scripts/launch-collection.test.mjs",
+    "build:pages:preview": "npm run verify:cloudflare-only && npm run build:preview && node scripts/verify-pages-preview.mjs",
+    "test:release": "node --test scripts/rehearse-merchant-release.test.mjs scripts/deploy-store-preview.test.mjs scripts/rehearse-private-pilot.test.mjs scripts/verify-hosted-store.test.mjs",
+    "verify:hosted-store": "node scripts/verify-hosted-store.mjs",
+    "rehearse:private-pilot": "node scripts/rehearse-private-pilot.mjs",
+    "rehearse:merchant": "node scripts/rehearse-merchant-release.mjs",
+    "verify:cloudflare-only": "node scripts/verify-cloudflare-only.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

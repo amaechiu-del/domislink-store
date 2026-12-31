@@ -1,0 +1,88 @@
+.store-account {
+  max-width: 50rem;
+  margin: auto;
+  padding: 1.75rem 1.25rem 3rem;
+}
+
+.store-account header,
+.store-account form,
+.store-account li {
+  display: flex;
+  gap: .75rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.store-account header,
+.store-account li {
+  justify-content: space-between;
+}
+
+.store-account h1,
+.store-account h2 {
+  font-family: 'DM Serif Display', Georgia, serif;
+  font-weight: 400;
+}
+
+.store-account section {
+  margin-top: 1.1rem;
+  padding: 1rem;
+  border: 1px solid #d3ddd3;
+  background: #fffdf9;
+}
+
+.store-account ul {
+  line-height: 1.5;
+  list-style: none;
+  padding: 0;
+}
+
+.store-account li {
+  padding: .5rem 0;
+  border-bottom: 1px solid #d3ddd3;
+}
+
+.store-account a {
+  text-decoration: underline;
+  margin-inline-end: 1rem;
+}
+
+.store-account button {
+  padding: .55rem .75rem;
+  margin: .2rem 0;
+  color: white;
+  background: #315b43;
+  cursor: pointer;
+}
+
+.store-account button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.store-account input,
+.store-account textarea,
+.store-account select {
+  max-width: 100%;
+  padding: .45rem;
+  border: 1px solid #647568;
+}
+
+.store-receipt-details {
+  margin-block: .75rem;
+  padding: .85rem;
+  border: 1px solid #d3ddd3;
+  background: #f4f7f2;
+  overflow-wrap: anywhere;
+}
+
+.store-receipt-details dt {
+  font-weight: 600;
+}
+
+.store-receipt-details dd {
+  margin: .1rem 0 .6rem;
+}
+
+.store-account li p { flex: 1 0 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
+.store-account textarea { box-sizing: border-box; resize: vertical; }
