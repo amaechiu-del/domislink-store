@@ -39,8 +39,9 @@ export async function verifyStaticPreview({sha,dist,token},fetcher=fetch){
  const local=(await readdir(dist,{recursive:true,withFileTypes:true})).filter(item=>item.isFile()).map(item=>resolve(item.parentPath,item.name).slice(resolve(dist).length+1).replaceAll('\\','/'))
  if(expected.size!==9||local.length!==9||local.some(path=>!expected.has(path)))throw Error('Unexpected local static artifact inventory')
  for(const path of extra){
-  const r=await get(fetcher,origin+'/'+(path==='index.html'?'':path),{'Cache-Control':'no-cache'})
-  if(!r.ok||digest(Buffer.from(await r.arrayBuffer()))!==digest(await readFile(resolve(dist,path))))throw Error('Hosted static file differs: '+path)
+  const r=await get(fetcher,origin+'/'+(path==='index.html'?'':path==='offline.html'?'offline':path),{'Cache-Control':'no-cache'})
+  const mime=path.endsWith('.html')?'text/html':'image/png'
+  if(!r.ok||!r.headers.get('content-type')?.startsWith(mime)||digest(Buffer.from(await r.arrayBuffer()))!==digest(await readFile(resolve(dist,path))))throw Error('Hosted static file differs: '+path)
  }
  return {status:'exact_preview_verified',commit:sha,branch:BRANCH,preview:preview.url,files:9}
 }

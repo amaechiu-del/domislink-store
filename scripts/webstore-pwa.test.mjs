@@ -37,11 +37,11 @@ test('manifest has standalone launch and matching PNG dimensions with a maskable
   }
 })
 
-function harness() {
+function harness({offlineDestination='/offline.html',iconDestination='/icons/icon-192.png',redirected=false}={}) {
   const handlers = new Map(), cache = new Map(), calls = [], deleted = []
   const origin = 'https://store.example'
-  const offline = { ok: true, tag: 'offline', headers: new Headers({'content-type': 'text/html'}) }
-  const icon = { ok: true, tag: 'icon', headers: new Headers({'content-type': 'image/png'}) }
+  const offline = { ok: true, tag: 'offline', url: new URL(offlineDestination,origin).href, redirected, headers: new Headers({'content-type': 'text/html'}), arrayBuffer: async()=>new TextEncoder().encode(offlineHtml).buffer }
+  const icon = { ok: true, tag: 'icon', url:new URL(iconDestination,origin).href, redirected:false, headers: new Headers({'content-type': 'image/png'}) }
   let connected = true
   const scope = {
     URL, Request: class { constructor(path, options) { this.url = new URL(path, origin).href; Object.assign(this, options) } },
@@ -74,9 +74,21 @@ test('install caches only two public files with credentials omitted and activati
   const h = harness()
   await h.lifecycle('install')
   assert.deepEqual([...h.cache.keys()], ['/offline.html','/icons/icon-192.png'])
-  assert.ok(h.calls.every(req => req.credentials === 'omit' && req.redirect === 'error'))
+  assert.ok(h.calls.every(req => req.credentials === 'omit'))
+  assert.deepEqual(h.calls.map(req=>req.redirect),['follow','error'])
   await h.lifecycle('activate')
   assert.deepEqual(h.deleted,['domislink-webstore-offline-v0'])
+})
+test('Pages canonical offline redirect installs; unexpected destinations are rejected', async () => {
+ const h=harness({offlineDestination:'/offline',redirected:true})
+ await h.lifecycle('install');h.disconnect()
+ const r=await h.request('/')
+ assert.equal(r.redirected,false)
+ assert.equal(await r.text(),offlineHtml)
+ for(const dest of ['https://other.example/offline','/account','/offline?x=1','/']){
+  await assert.rejects(harness({offlineDestination:dest,redirected:true}).lifecycle('install'),/Unexpected offline destination/)
+ }
+ await assert.rejects(harness({iconDestination:'/different.png'}).lifecycle('install'),/Unexpected offline destination/)
 })
 test('offline fallback is root-only and does not cache online responses', async () => {
   const h = harness()

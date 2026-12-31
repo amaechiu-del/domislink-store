@@ -57,6 +57,8 @@ export async function verifyHostedPreview(url,dist,fetcher=fetch){
    if(digest(Buffer.from(await response.arrayBuffer()))!==digest(await readFile(resolve(dist,path.replace(/^\//,'')))))
      throw new Error('Preview asset differs from tested build: '+path)
  }
+ const offline=await fetcher(origin+'/offline',{redirect:'error',headers:{'User-Agent':'Mozilla/5.0','Cache-Control':'no-cache'},signal:AbortSignal.timeout(15000)})
+ if(!offline.ok||!offline.headers.get('content-type')?.startsWith('text/html')||digest(Buffer.from(await offline.arrayBuffer()))!==digest(await readFile(resolve(dist,'offline.html'))))throw new Error('Hosted canonical offline collection differs from tested build')
  return paths
 }
 async function main(){

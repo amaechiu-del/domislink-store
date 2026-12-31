@@ -44,17 +44,21 @@ test('hosted preview checks exact bundle, manifest, service worker and icon byte
   '/assets/main.css':['body{}','text/css'],
   '/manifest.webmanifest':['{}','application/manifest+json'],
   '/service-worker.js':['// fixture','application/javascript'],
+  '/offline.html':['<h1>Offline fixture</h1>','text/html'],
   '/icons/icon-192.png':['fixture-icon','image/png']
  }
  for(const [name,[bytes]] of Object.entries(artifacts))await writeFile(join(dir,name),bytes)
- let corrupt=false
+ let corrupt=false,wrongOffline=false
  const fetcher=async url=>{
-  const path=new URL(url).pathname==='/'?'/index.html':new URL(url).pathname
+  const requested=new URL(url).pathname
+  const path=requested==='/'?'/index.html':requested==='/offline'?'/offline.html':requested
   assert.ok(artifacts[path])
-  const body=corrupt&&path==='/assets/main.js'?'wrong':await readFile(join(dir,path))
+  const body=(corrupt&&path==='/assets/main.js')||(wrongOffline&&path==='/offline.html')?'wrong':await readFile(join(dir,path))
   return new Response(body,{headers:{'Content-Type':artifacts[path][1]}})
  }
  assert.equal((await verifyHostedPreview('https://fixture.domislink-store.pages.dev',dir,fetcher)).length,5)
- corrupt=true
+ wrongOffline=true
+ await assert.rejects(verifyHostedPreview('https://fixture.domislink-store.pages.dev',dir,fetcher),/offline collection differs/)
+ wrongOffline=false;corrupt=true
  await assert.rejects(verifyHostedPreview('https://fixture.domislink-store.pages.dev',dir,fetcher),/differs from tested build/)
 })

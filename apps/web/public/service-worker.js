@@ -6,11 +6,20 @@ self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME)
     for (const path of PUBLIC_FILES) {
-      const response = await fetch(new Request(path, { cache: 'reload', credentials: 'omit', redirect: 'error' }))
+      // Pages canonicalizes /offline.html to /offline. Accept only that exact public destination.
+      const html = path === '/offline.html'
+      const response = await fetch(new Request(path, { cache: 'reload', credentials: 'omit', redirect: html ? 'follow' : 'error' }))
       if (!response.ok) throw new Error('Offline file unavailable')
-      const expected = path.endsWith('.html') ? 'text/html' : 'image/png'
-      if (!(response.headers.get('content-type') || '').startsWith(expected)) throw new Error('Unexpected offline file type')
-      await cache.put(path, response)
+      const destination = new URL(response.url)
+      if (destination.origin !== self.location.origin || destination.search || destination.hash ||
+          (destination.pathname !== path && !(html && destination.pathname === '/offline'))) throw new Error('Unexpected offline destination')
+      if (!html && response.redirected) throw new Error('Unexpected icon redirect')
+      const expected = html ? 'text/html' : 'image/png'
+      const contentType = response.headers.get('content-type') || ''
+      if (!contentType.startsWith(expected)) throw new Error('Unexpected offline file type')
+      // Re-wrap the redirected HTML: a redirected response is not valid for a manual-mode navigation.
+      const cached = response.redirected ? new Response(await response.arrayBuffer(), {headers: {'Content-Type': contentType}}) : response
+      await cache.put(path, cached)
     }
   })())
 })

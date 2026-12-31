@@ -70,13 +70,13 @@ test('read-only Pages preflight verifies exact review deployment, all nine stati
    return Response.json({success:true,result:{name:PROJECT,production_branch:'main'}})
   }
   assert.equal(u.origin,origin);assert.equal(options.headers.Authorization,undefined)
-  const path=u.pathname==='/'?'index.html':u.pathname.slice(1)
+  const path=u.pathname==='/'?'index.html':u.pathname==='/offline'?'offline.html':u.pathname.slice(1)
   const type=path.endsWith('.js')?'application/javascript':path.endsWith('.css')?'text/css':path.endsWith('.png')?'image/png':path.endsWith('.webmanifest')?'application/json':'text/html'
   return new Response(await readFile(join(dir,path)),{headers:{'Content-Type':type}})
  }
  assert.equal((await verifyStaticPreview({sha,dist:dir,token:'token'},fetcher)).files,9)
  await assert.rejects(verifyStaticPreview({sha:'2'.repeat(40),dist:dir,token:'token'},fetcher),/not found/)
- await assert.rejects(verifyStaticPreview({sha,dist:dir,token:'token'},async(url,options)=>url.endsWith('/offline.html')?new Response('tampered'):fetcher(url,options)),/differs/)
+ await assert.rejects(verifyStaticPreview({sha,dist:dir,token:'token'},async(url,options)=>url.endsWith('/offline')?new Response('tampered'):fetcher(url,options)),/differs/)
  const anon=await anonymousStoreCheck(async(url,opts)=>{assert.equal(opts.headers.Authorization,undefined);return url.includes('openid')?Response.json({issuer:'https://sso.domislink.com'}):new Response(null,{status:404})})
  assert.deepEqual(anon.map(r=>r.http),[404,404,200])
 })
