@@ -10,13 +10,14 @@ export const PROJECT='domislink-store'
 export const BRANCH='review/ca-com0001-0030-store'
 const root=fileURLToPath(new URL('../',import.meta.url))
 const endpoint='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/pages/projects/'+PROJECT
+const safeLabel=value=>typeof value==='string'&&/^[a-zA-Z0-9._/-]{1,160}$/.test(value)?value:'missing-or-unexpected'
 export function validateTarget(project,env){
  if(env.GITHUB_REF!=='refs/heads/'+BRANCH||env.GITHUB_REPOSITORY!=='amaechiu-del/domislink-store'||
     env.CLOUDFLARE_ACCOUNT_ID!==ACCOUNT||!env.CLOUDFLARE_API_TOKEN||
     !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA??''))throw new Error('Unexpected or unconfigured review deployment target')
  if(project?.name!==PROJECT||project.production_branch!=='main'||
    (project.source?.config?.production_branch && project.source.config.production_branch!=='main'))
-   throw new Error('Existing Pages project or production branch does not match')
+   throw new Error('Existing Pages project or production branch does not match: '+JSON.stringify({name:safeLabel(project?.name),production_branch:safeLabel(project?.production_branch),source_production_branch:safeLabel(project?.source?.config?.production_branch)}))
  return ['pages','deploy',resolve(root,'apps/web/dist'),'--project-name',PROJECT,'--branch',BRANCH,'--commit-hash',env.GITHUB_SHA]
 }
 export async function existingProject(env,fetcher=fetch){
