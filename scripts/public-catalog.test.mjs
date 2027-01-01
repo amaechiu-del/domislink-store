@@ -24,3 +24,12 @@ test('shared storefront link accepts exactly one valid agent and rejects ambiguo
  assert.deepEqual(parseStorefrontQuery(new URLSearchParams('agent=lagos-agent')),{agent:'lagos-agent',invalid:false})
  for(const query of ['agent=lagos-agent&agent=other-agent','agent=','agent=../bad','agent=UPPER'])assert.deepEqual(parseStorefrontQuery(new URLSearchParams(query)),{agent:null,invalid:true})
 })
+
+test('UI transport distinguishes unavailable catalog, legitimate empty market and unavailable agent',async()=>{
+ const empty={...page,items:[]}
+ assert.deepEqual(await fetchPublicCatalog({country:'NG'},null,async()=>Response.json(empty)),empty)
+ await assert.rejects(fetchPublicCatalog({country:'NG'},null,async()=>Response.json({error:'published_catalog_unavailable'},{status:503})),/not available yet/)
+ await assert.rejects(fetchPublicCatalog({country:'NG',agent:'lagos-agent'},null,async()=>Response.json({error:'storefront_unavailable'},{status:404})),/storefront is not currently available/)
+ await assert.rejects(fetchPublicCatalog({country:'NG'},null,async()=>Response.json({...page,country_code:'US'})),/could not be verified/)
+ await assert.rejects(fetchPublicCatalog({country:'NG',category:'books'},null,async()=>Response.json({...page,items:[{...item,category:'media'}]})),/could not be verified/)
+})
