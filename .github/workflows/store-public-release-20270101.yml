@@ -1,0 +1,127 @@
+name: Webstore approved comparison static release 2027-01-01
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/store-public-release-20270101.yml']
+permissions:
+  contents: read
+jobs:
+  release:
+    if: github.repository == 'amaechiu-del/domislink-store' && github.event.before == 'ed9dfd01f4ffcd6903de07340e729f517c2640d5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: domislink-store-approved-production-20270101
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require exact approved source and prior production commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD^1)" = ed9dfd01f4ffcd6903de07340e729f517c2640d5
+          git fetch --no-tags origin '5473e2f951a56cf8a80582ee26036b87b0d56d71'
+          git cat-file -e '5473e2f951a56cf8a80582ee26036b87b0d56d71^{commit}'
+          printf '%s\n' '.github/workflows/store-public-release-20270101.yml' 'apps/web/src/App.jsx' 'apps/web/src/LaunchCollection.css' 'apps/web/src/launch-collection.js' 'scripts/launch-collection.test.mjs' | LC_ALL=C sort > /tmp/expected-webstore-release
+          git diff --name-only HEAD^1 HEAD | LC_ALL=C sort > /tmp/actual-webstore-release
+          diff -u /tmp/expected-webstore-release /tmp/actual-webstore-release
+          git diff --exit-code 5473e2f951a56cf8a80582ee26036b87b0d56d71 HEAD -- . ':(exclude).github/workflows/store-public-release-20270101.yml'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run lint
+      - run: npm audit --audit-level=high
+      - name: Build exactly the approved public frontend
+        run: npm run build
+      - name: Compare all nine files to immutable verified preview before upload
+        run: |
+          node --input-type=module <<'JS'
+          import {verifyHostedPreview} from './scripts/deploy-store-preview.mjs'
+          import {readFile,readdir} from 'node:fs/promises'
+          import {resolve} from 'node:path'
+          const origin='https://0e27566f.domislink-store.pages.dev',dist=resolve('apps/web/dist')
+          const paths=await verifyHostedPreview(origin,dist)
+          const extra=['index.html','offline.html','icons/icon-512.png','icons/maskable-512.png']
+          const expected=new Set([...paths.map(p=>p.replace(/^\//,'')),...extra])
+          const local=(await readdir(dist,{recursive:true,withFileTypes:true})).filter(e=>e.isFile()).map(e=>resolve(e.parentPath,e.name).slice(dist.length+1))
+          if(expected.size!==9||local.length!==9||local.some(p=>!expected.has(p)))throw Error('Unexpected static release inventory')
+          for(const path of extra){
+            const route=path==='index.html'?'':path==='offline.html'?'offline':path
+            const r=await fetch(origin+'/'+route,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})
+            const mime=path.endsWith('.html')?'text/html':'image/png'
+            if(!r.ok||!r.headers.get('content-type')?.startsWith(mime)||!Buffer.from(await r.arrayBuffer()).equals(await readFile(resolve(dist,path))))throw Error('Preview file mismatch: '+path)
+          }
+          console.log('PASS: all nine approved preview files match the production build')
+          JS
+      - run: npx --yes wrangler@4.170.0 --version
+      - name: Verify existing Pages project
+        env:
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {existingProject,ACCOUNT,PROJECT} from './scripts/deploy-store-preview.mjs'
+          if(process.env.CLOUDFLARE_ACCOUNT_ID!==ACCOUNT||!process.env.CLOUDFLARE_API_TOKEN||process.env.GITHUB_REF!=='refs/heads/main')throw Error('Release target unavailable')
+          const p=await existingProject(process.env)
+          if(p?.name!==PROJECT||p.production_branch!=='main'||(p.source?.config?.production_branch&&p.source.config.production_branch!=='main'))throw Error('Production project identity/branch mismatch')
+          if(p.source?.config?.owner&&p.source.config.owner!=='amaechiu-del')throw Error('Repository owner mismatch')
+          if(p.source?.config?.repo_name&&p.source.config.repo_name!=='domislink-store')throw Error('Repository name mismatch')
+          if(!Array.isArray(p.domains)||!p.domains.includes('webstore.domislink.com'))throw Error('Verified custom domain no longer attached')
+          if(p.canonical_deployment?.id!=='ca369a5a-fc78-449c-ad20-51d9c0ca600a')throw Error('Production changed since verified prior release; stop before uploading')
+          console.log(JSON.stringify({project:PROJECT,production_branch:'main',custom_domain_listed:true,expected_prior_deployment:'ca369a5a-fc78-449c-ad20-51d9c0ca600a'}))
+          JS
+      - name: Upload only approved static frontend to existing production Pages project
+        env:
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+        run: npx --offline --yes wrangler@4.170.0 pages deploy apps/web/dist --project-name domislink-store --branch main --commit-hash "$GITHUB_SHA"
+      - name: Verify exact production deployment and public project bytes
+        env:
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {ACCOUNT,PROJECT,verifyHostedPreview} from './scripts/deploy-store-preview.mjs'
+          import {readFile} from 'node:fs/promises'
+          import {resolve} from 'node:path'
+          const endpoint='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/pages/projects/'+PROJECT+'/deployments?per_page=25'
+          let deployment
+          for(let i=0;i<8&&!deployment;i++){
+            const r=await fetch(endpoint,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(15000)})
+            if(!r.ok)throw Error('Production deployment inventory unavailable: HTTP '+r.status)
+            const d=await r.json()
+            if(d.success!==true||!Array.isArray(d.result))throw Error('Production deployment inventory unavailable')
+            deployment=d.result.find(row=>row.environment==='production'&&row.deployment_trigger?.metadata?.branch==='main'&&row.deployment_trigger?.metadata?.commit_hash===process.env.GITHUB_SHA&&row.latest_stage?.status==='success')
+            if(!deployment)await new Promise(r=>setTimeout(r,4000))
+          }
+          if(!deployment)throw Error('Exact successful production deployment not visible')
+          const immutable=new URL(deployment.url)
+          if(immutable.protocol!=='https:'||immutable.username||immutable.password||immutable.port||!/^([a-f0-9]+\.)domislink-store\.pages\.dev$/.test(immutable.hostname))throw Error('Unexpected production immutable hostname')
+          const dist=resolve('apps/web/dist')
+          async function verify(origin) {
+            await verifyHostedPreview(origin,dist)
+            for(const path of ['index.html','offline.html','icons/icon-512.png','icons/maskable-512.png']){
+              const route=path==='index.html'?'':path==='offline.html'?'offline':path
+              const r=await fetch(origin+'/'+route,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})
+              const mime=path.endsWith('.html')?'text/html':'image/png'
+              if(!r.ok||!r.headers.get('content-type')?.startsWith(mime)||!Buffer.from(await r.arrayBuffer()).equals(await readFile(resolve(dist,path))))throw Error('Hosted file mismatch: '+path)
+            }
+          }
+          await verify(immutable.origin)
+          await verify('https://domislink-store.pages.dev')
+          let customVerified=false
+          // Cloudflare may inject public protection code into the custom-domain HTML.
+          // Require exact bundle/manifest/SW/192px icon and offline bytes, not byte equality for the root markup.
+          for(let i=0;i<8&&!customVerified;i++){
+            try{await verifyHostedPreview('https://webstore.domislink.com',dist);customVerified=true}
+            catch{await new Promise(r=>setTimeout(r,4000))}
+          }
+          if(!customVerified)console.log('Custom domain acceptance pending; no DNS edits made')
+          console.log(JSON.stringify({production:immutable.origin,project:'https://domislink-store.pages.dev',custom_domain_verified:customVerified,deployment_id:deployment.id,commit:process.env.GITHUB_SHA,files:9,checkout_enabled:false}))
+          JS

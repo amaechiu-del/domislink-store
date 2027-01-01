@@ -20,3 +20,21 @@
 @media(max-width:600px){.launch-hero-visual{padding:1rem}.launch-hero-shape{min-height:14rem;padding:1.2rem}.launch-account-link{white-space:normal;font-size:.8rem}}
 
 .launch-art-marketing{background:#813f55}.launch-art-church{background:#5a416c}.launch-art-customers{background:#185b63}.launch-art-cashflow{background:#3e5931}.launch-art-merchant{background:#73502b}
+
+.launch-card-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.launch-card-actions button,.launch-comparison button{font:inherit;min-height:44px;padding:.55rem .8rem;border:1px solid #36584a;color:#274235;background:#fff;border-radius:.5rem;cursor:pointer;font-size:.83rem;font-weight:700}
+.launch-card-actions button[aria-pressed=true]{background:#28483f;color:white}
+.launch-card-actions button:focus-visible,.launch-comparison button:focus-visible,.launch-comparison input:focus-visible{outline:3px solid #345a90;outline-offset:3px}
+.launch-comparison{scroll-margin-top:7rem;padding:clamp(1rem,4vw,3rem);margin:0 auto;max-width:84rem}
+.launch-compare-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem}
+.launch-compare-item{min-width:0;padding:1.2rem;border:1px solid #cdd6cb;border-radius:.8rem;background:#fff;overflow-wrap:anywhere}
+.launch-compare-item h3{margin:.7rem 0}
+.launch-compare-item dl{margin:1rem 0}
+.launch-compare-item dt{font-size:.78rem;font-weight:700;color:#375444;text-transform:uppercase;letter-spacing:.045em;margin-top:.65rem}
+.launch-compare-item dd{margin:.2rem 0 .8rem;line-height:1.4}
+.launch-badge-inline{font-size:.72rem;font-weight:700;color:#535343;letter-spacing:.05em}
+.clear-comparison{margin-top:1rem}
+.comparison-notice{min-height:1.4em}
+.launch-share-label{display:grid;gap:.5rem;max-width:100%;margin-bottom:1rem;font-size:.9rem;font-weight:700}
+.launch-share-label input{min-width:0;width:100%;font:inherit;min-height:44px;padding:.5rem;border:1px solid #637366;border-radius:.4rem}
+.launch-share-label button{justify-self:start}

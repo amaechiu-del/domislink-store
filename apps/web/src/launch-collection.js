@@ -17,3 +17,38 @@ export function filterLaunchCollection(category,query=''){
  return launchCollection.filter(item=>(category==='All'||item.category===category)&&
   (!term||[item.sku,item.title,item.category,item.description].join(' ').toLowerCase().includes(term)))
 }
+
+export const LAUNCH_SHORTLIST_KEY='domislink.webstore.launch-shortlist.v1'
+export const LAUNCH_SHORTLIST_LIMIT=3
+const knownSku=sku=>typeof sku==='string'&&launchCollection.some(item=>item.sku===sku)
+export function normalizeLaunchShortlist(value){
+ if(!Array.isArray(value))return []
+ return [...new Set(value.slice(0,9).filter(knownSku))].slice(0,LAUNCH_SHORTLIST_LIMIT)
+}
+export function readLaunchShortlist(storage){
+ try{
+  const raw=storage?.getItem(LAUNCH_SHORTLIST_KEY)
+  if(typeof raw!=='string'||raw.length>512)return []
+  return normalizeLaunchShortlist(JSON.parse(raw))
+ }catch{return []}
+}
+export function toggleLaunchShortlist(value,sku){
+ const prior=normalizeLaunchShortlist(value)
+ if(!knownSku(sku))return {items:prior,changed:false,reason:'Unknown pack.'}
+ if(prior.includes(sku))return {items:prior.filter(item=>item!==sku),changed:true}
+ if(prior.length>=LAUNCH_SHORTLIST_LIMIT)return {items:prior,changed:false,reason:'Compare up to 3 packs. Remove one first.'}
+ return {items:[...prior,sku],changed:true}
+}
+export function saveLaunchShortlist(storage,value){
+ try{storage.setItem(LAUNCH_SHORTLIST_KEY,JSON.stringify(normalizeLaunchShortlist(value)));return true}catch{return false}
+}
+export function launchPackQuery(params){
+ const values=params.getAll('pack')
+ return values.length===1&&knownSku(values[0])?values[0]:null
+}
+export function launchPackLink(sku){
+ if(!knownSku(sku))throw new Error('Unknown pack.')
+ const url=new URL('https://webstore.domislink.com/')
+ url.searchParams.set('pack',sku);url.hash='launch'
+ return url.href
+}
