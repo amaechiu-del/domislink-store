@@ -1,18 +1,23 @@
+import {progressColumns,validateResellerProgress} from '../../../shared/store-reseller-progress.mjs'
 import {reconciliationCsv} from '../../../shared/store-reconciliation-export.mjs'
 import StoreResellerCuration from './StoreResellerCuration.jsx'
 import {useState} from 'react'
 import {validStoreReferral} from './store-session'
 export default function StoreReseller({busy,run,read,sandboxCheckout,finance,policyOwner,publicCatalog}){
  const [policy,setPolicy]=useState(null),[policyLoaded,setPolicyLoaded]=useState(false),[agentRate,setAgentRate]=useState(''),[platformRate,setPlatformRate]=useState(''),[ledger,setLedger]=useState(null),[report,setReport]=useState(null)
- const [agent,setAgent]=useState(null),[slug,setSlug]=useState(''),[sales,setSales]=useState(null),[statusChecked,setStatusChecked]=useState(false)
+ const [agent,setAgent]=useState(null),[slug,setSlug]=useState(''),[sales,setSales]=useState(null),[statusChecked,setStatusChecked]=useState(false),[progress,setProgress]=useState(null)
  async function load(){
-  setAgent(null);setStatusChecked(false);setSales(null)
+  setAgent(null);setStatusChecked(false);setSales(null);setProgress(null)
   if(!policyOwner){setLedger(null);setReport(null)}
   try{setAgent(await read('/v1/store/reseller-enrollment'))}catch(e){if(e.status!==404)throw e}
   setStatusChecked(true)
  }
  async function enroll(){if(!validStoreReferral(slug))throw new Error('Enter a valid storefront name.')
   setAgent(await read('/v1/store/reseller-enrollment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug})}))}
+ async function loadProgress(){
+  setProgress(null)
+  setProgress(validateResellerProgress(await read('/v1/store/reseller-progress')))
+ }
  async function loadReport(){
   setReport(null)
   const result=await read('/v1/store/reseller-reconciliation')
@@ -50,6 +55,11 @@ export default function StoreReseller({busy,run,read,sandboxCheckout,finance,pol
  {agent&&<p>Status: {agent.state}</p>}
  {agent?.state==='approved'&&<p>Share storefront: <a href={'/?'+new URLSearchParams({agent:agent.slug})+'#published'}>{new URL('/?'+new URLSearchParams({agent:agent.slug})+'#published',window.location.origin).href}</a></p>}
  {agent?.state==='approved'&&publicCatalog&&<StoreResellerCuration busy={busy} run={run} read={read}/>}
+ {agent?.state==='approved'&&sandboxCheckout&&finance&&<section aria-labelledby="referral-progress-title"><h3 id="referral-progress-title">My referral status</h3>
+ <p>Counts of admitted sandbox checkouts only, as last recorded locally. No unstarted quotes, buyer details, actual income, or payout. Review counts do not verify payment; refund status may change after reconciliation.</p>
+ <button disabled={busy} type="button" style={{minHeight:44}} onClick={()=>run(loadProgress)}>Refresh referral status</button>
+ {progress&&<div role="status" aria-live="polite">{progress.items.length===0?<p>No admitted sandbox checkouts for your storefront.</p>:progress.items.map(row=><article key={row.currency} className="store-receipt-details"><h4>{row.currency} · {row.admitted_checkouts} admitted {row.admitted_checkouts===1?'checkout':'checkouts'}</h4><dl>{progressColumns.map(([key,label])=><div key={key}><dt>{label}</dt><dd>{row[key]}</dd></div>)}</dl></article>)}</div>}
+ </section>}
  {agent?.state==='approved'&&sandboxCheckout&&<button disabled={busy} onClick={()=>run(async()=>setSales(await read('/v1/store/reseller-sales')))}>See verified sandbox sales</button>}
  {agent?.state==='approved'&&sales?.evidence==='sandbox_only'&&<ul>{sales.items.map(row=><li key={row.country_code+row.currency}>{row.country_code} · {row.currency} · {row.verified_sales} verified test sales</li>)}</ul>}
  </section>
