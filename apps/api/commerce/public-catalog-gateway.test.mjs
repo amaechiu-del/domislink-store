@@ -73,6 +73,7 @@ test('actual existing Store Worker and 31 D1 migrations serve only approved same
  add.run('tenant-a','merchant-a','s2','fixture-2','NG','Hidden fixture','approved',0,0,id(2))
  add.run('tenant-b','merchant-b','s3','fixture-3','NG','Foreign fixture','approved',1,1,id(3))
  add.run('tenant-a','merchant-a','s4','fixture-4','GH','Foreign market','approved',1,1,id(4))
+ sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a','agent',1),('tenant-b','agent',1)")
  sql.exec("INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state,curated_public_ids) VALUES('tenant-a','agent','lagos-agent','approved','[\""+id(1)+"\"]')")
  const db={prepare(query){const stmt=sql.prepare(query);return {bind(...args){return {async first(){return stmt.get(...args)??null},async all(){return {results:stmt.all(...args)}}}}}}}
  let external=0
@@ -84,9 +85,46 @@ test('actual existing Store Worker and 31 D1 migrations serve only approved same
  assert.deepEqual(await fetchPublicCatalog({country:'NG',q:'Foreign'},null,browserFetch),{...page,items:[]})
  const agent=await fetchPublicCatalog({country:'NG',agent:'lagos-agent'},null,browserFetch)
  assert.deepEqual(agent,{...page,agent_slug:'lagos-agent'})
+ sql.exec("UPDATE store_buyer_memberships SET active=0 WHERE tenant_id='tenant-a' AND buyer_subject='agent'")
+ await assert.rejects(fetchPublicCatalog({country:'NG',agent:'lagos-agent'},null,browserFetch),/storefront is not currently available/)
+ assert.deepEqual(await fetchPublicCatalog({country:'NG'},null,browserFetch),page)
+ sql.exec("UPDATE store_buyer_memberships SET active=1 WHERE tenant_id='tenant-a' AND buyer_subject='agent'")
+ assert.deepEqual(await fetchPublicCatalog({country:'NG',agent:'lagos-agent'},null,browserFetch),agent)
  sql.exec("UPDATE store_reseller_storefronts SET state='suspended' WHERE slug='lagos-agent'")
  await assert.rejects(fetchPublicCatalog({country:'NG',agent:'lagos-agent'},null,browserFetch),/storefront is not currently available/)
  sql.exec("UPDATE store_catalog_submissions SET public_consent=0,public_visible=0 WHERE submission_id='s1'")
  assert.deepEqual(await fetchPublicCatalog({country:'NG'},null,browserFetch),{...page,items:[]})
  assert.equal(external,0)
+})
+
+test('actual Worker cannot show or update a storefront when membership is revoked between checks',async t=>{
+ const sql=new DatabaseSync(':memory:');t.after(()=>sql.close())
+ const migrations=new URL('../migrations/',import.meta.url)
+ for(const name of readdirSync(migrations).filter(v=>v.endsWith('.sql')).sort())sql.exec(readFileSync(new URL(name,migrations),'utf8'))
+ sql.exec("INSERT INTO store_buyer_memberships VALUES ('tenant-a','agent',1),('tenant-b','agent',1); INSERT INTO store_merchant_owners VALUES('tenant-a','merchant','owner',1); INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state) VALUES('tenant-a','agent','lagos-agent','approved')")
+ sql.prepare("INSERT INTO store_catalog_submissions(tenant_id,merchant_id,submission_id,sku,country_code,title,amount_minor,currency,category,description,decision,public_consent,public_visible,public_id) VALUES('tenant-a','merchant','s','fixture','NG','Fixture guide',2500,'NGN','books','Fixture only','approved',1,1,?)").run(id(1))
+ const revoke=()=>sql.exec("UPDATE store_buyer_memberships SET active=0 WHERE tenant_id='tenant-a' AND buyer_subject='agent'")
+ const restore=()=>sql.exec("UPDATE store_buyer_memberships SET active=1 WHERE tenant_id='tenant-a' AND buyer_subject='agent'")
+ let race='public',seen=0,sso=0
+ const db={prepare(query){const stmt=sql.prepare(query);return {bind(...args){return {async first(){
+  const result=stmt.get(...args)??null
+  if((race==='public'&&query.startsWith('SELECT slug FROM store_reseller_storefronts'))||
+    (race==='write'&&query.includes('SELECT 1 AS allowed FROM store_buyer_memberships'))){seen++;revoke()}
+  return result
+ },async all(){return {results:stmt.all(...args)}}}}}}}
+ const worker=createStoreWorker(async(url,options)=>{sso++;assert.equal(url,'https://sso.domislink.com/oauth/userinfo');assert.equal(options.headers.Authorization,'Bearer fixture');return Response.json({sub:'agent',aud:'store-client'})})
+ const backend={STORE_DB:db,STORE_TENANT_ID:'tenant-a',STORE_OIDC_CLIENT_ID:'store-client',STORE_PUBLIC_CATALOG_ENABLED:'true',STORE_RESELLERS_ENABLED:'true',STORE_CHECKOUT_MODE:'disabled'}
+ const publicReq=new Request(origin+path+'?country=NG&agent=lagos-agent')
+ assert.equal((await worker.fetch(publicReq,{...backend,STORE_PUBLIC_CATALOG_ENABLED:'false'})).status,404)
+ assert.equal((await worker.fetch(publicReq,{...backend,STORE_RESELLERS_ENABLED:'false'})).status,404)
+ assert.equal((await worker.fetch(publicReq,backend)).status,404);assert.equal(sso,0);assert.ok(seen>=1)
+ restore();race='write'
+ const update=()=>new Request(origin+'/v1/store/reseller-curation',{method:'PUT',headers:{Authorization:'Bearer fixture','Content-Type':'application/json'},body:JSON.stringify({public_ids:[id(1)],expected_revision:0})})
+ assert.equal((await worker.fetch(update(),backend)).status,409)
+ assert.equal(sql.prepare("SELECT curation_revision FROM store_reseller_storefronts").get().curation_revision,0)
+ assert.equal(sql.prepare("SELECT active FROM store_buyer_memberships WHERE tenant_id='tenant-b'").get().active,1)
+ restore();race='none'
+ assert.equal((await worker.fetch(update(),backend)).status,200)
+ assert.equal(sql.prepare("SELECT curation_revision FROM store_reseller_storefronts").get().curation_revision,1)
+ assert.equal(sso,2)
 })

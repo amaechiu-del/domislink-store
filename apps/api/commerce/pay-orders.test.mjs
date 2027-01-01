@@ -1536,7 +1536,7 @@ test('atomic bulk merchant draft import previews, protects existing catalog and 
 
 test('agent review HTTP filters allowed states and protects independent tenant reviewer access',async t=>{
  const {db,sql}=fixture(t)
- sql.exec("INSERT INTO store_catalog_reviewers VALUES('tenant-a','reviewer',1),('tenant-a','agent',1),('tenant-b','foreign',1)")
+ sql.exec("INSERT INTO store_catalog_reviewers VALUES('tenant-a','reviewer',1),('tenant-a','agent',1),('tenant-b','foreign',1); INSERT INTO store_buyer_memberships VALUES ('tenant-a','agent',1),('tenant-a','reviewer',1),('tenant-b','foreign',1)")
  const handle=createPurchaseHandler({db,resellers:true,authenticate:async token=>({tenantId:token==='foreign'?'tenant-b':'tenant-a',buyerSubject:token})})
  const call=(token,path,method='GET',data)=>handle(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})}))
  const queue='reseller-reviews'

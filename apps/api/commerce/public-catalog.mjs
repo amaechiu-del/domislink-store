@@ -2,6 +2,7 @@ import {serviceSkus} from '../../../shared/store-service-products.mjs'
 const serviceMarks=serviceSkus.map(()=>'?').join(',')
 import {parseCatalogQuery,validateCatalogPublicPage} from '../../../shared/public-catalog-contract.mjs'
 import {merchantIdentifier} from './merchant-identifiers.mjs'
+import {activeResellerMember} from './reseller-storefronts.mjs'
 import {reviewerAccess} from './catalog-review.mjs'
 
 const activeMerchant=`EXISTS(SELECT 1 FROM store_merchant_owners AS owner
@@ -62,18 +63,22 @@ export async function publicCatalogResponse(request,env){
  const {country,category,currency,after,q,agent}=scope
  if(agent!==null&&env.STORE_RESELLERS_ENABLED!=='true')return reply(404)
  try{
-  if(agent && !await env.STORE_DB.prepare(
-   "SELECT slug FROM store_reseller_storefronts WHERE tenant_id=? AND slug=? AND state='approved'"
-  ).bind(env.STORE_TENANT_ID,agent).first())return reply(404)
+  const activeAgent=()=>env.STORE_DB.prepare(
+   `SELECT slug FROM store_reseller_storefronts AS agent WHERE tenant_id=? AND slug=? AND state='approved' AND ${activeResellerMember}`
+  ).bind(env.STORE_TENANT_ID,agent).first()
+  if(agent && !await activeAgent())return reply(404)
   const {results}=await env.STORE_DB.prepare(`SELECT public_id,title,category,description,amount_minor,currency
    FROM store_catalog_submissions AS submission
    WHERE tenant_id=? AND country_code=? AND public_id>? AND public_visible=1 AND public_consent=1
    AND decision='approved' AND withdrawn_at IS NULL AND ${activeMerchant}
    AND UPPER(submission.sku) NOT IN (${serviceMarks})
-   ${agent?`AND EXISTS (SELECT 1 FROM store_reseller_storefronts WHERE tenant_id=submission.tenant_id AND slug=? AND state='approved' AND (curated_public_ids IS NULL OR EXISTS(SELECT 1 FROM json_each(curated_public_ids) WHERE value=submission.public_id)))`:''}
+   ${agent?`AND EXISTS (SELECT 1 FROM store_reseller_storefronts AS agent WHERE tenant_id=submission.tenant_id AND slug=? AND state='approved' AND ${activeResellerMember} AND (curated_public_ids IS NULL OR EXISTS(SELECT 1 FROM json_each(curated_public_ids) WHERE value=submission.public_id)))`:''}
    AND (?='' OR category=?) AND (?='' OR currency=?)
    AND (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(description),lower(?))>0)
    ORDER BY public_id LIMIT 26`).bind(env.STORE_TENANT_ID,country,after,...serviceSkus,...(agent?[agent]:[]),category,category,currency,currency,q,q,q).all()
+  // The SQL filtering is the authorization point. Recheck before returning
+  // a storefront URL if the independent membership was revoked meanwhile.
+  if(agent && !await activeAgent())return reply(404)
   const items=results.slice(0,25)
   return reply(200,validateCatalogPublicPage({country_code:country,items,next_cursor:results.length>25?items.at(-1).public_id:null,checkout_enabled:false,...(agent?{agent_slug:agent}:{})},scope))
  }catch{return reply(503)}
