@@ -1,0 +1,31 @@
+name: Webstore live backend read-only evidence
+on:
+  push:
+    branches: [review/webstore-commercial-backend-discovery]
+    paths: ['.github/workflows/store-live-backend-read-only-20270102.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'amaechiu-del/domislink-store' && github.event.before == '52ef7f087fabd0db9f78882943849131d126e201' && github.ref == 'refs/heads/review/webstore-commercial-backend-discovery' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact review parent and read-only change set
+        run: |
+          test "$(git rev-parse HEAD^)" = 52ef7f087fabd0db9f78882943849131d126e201
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/store-live-backend-read-only-20270102.yml package.json scripts/check-live-commercial-backend.mjs scripts/check-live-commercial-backend.test.mjs)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test scripts/check-live-commercial-backend.test.mjs
+      - name: Read actual existing Cloudflare metadata and public gateway; print sanitized status only
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+          STORE_PAGES_PREVIEW_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+          STORE_WORKERS_READ_TOKEN: ${{ secrets.STORE_WORKERS_READ_TOKEN }}
+        run: node scripts/check-live-commercial-backend.mjs

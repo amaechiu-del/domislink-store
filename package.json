@@ -18,7 +18,7 @@
     "test:commerce": "node --test apps/api/commerce/*.test.mjs",
     "test:pages": "node --test scripts/verify-pages-preview.test.mjs scripts/verify-cloudflare-only.test.mjs scripts/webstore-pwa.test.mjs scripts/catalog-region.test.mjs scripts/store-session.test.mjs scripts/public-catalog.test.mjs scripts/launch-collection.test.mjs scripts/launch-share.test.mjs",
     "build:pages:preview": "npm run verify:cloudflare-only && npm run build:preview && node scripts/verify-pages-preview.mjs",
-    "test:release": "node --test scripts/rehearse-merchant-release.test.mjs scripts/deploy-store-preview.test.mjs scripts/rehearse-private-pilot.test.mjs scripts/verify-hosted-store.test.mjs scripts/deploy-store-acquisition-preview.test.mjs scripts/discover-store-backend.test.mjs",
+    "test:release": "node --test scripts/rehearse-merchant-release.test.mjs scripts/deploy-store-preview.test.mjs scripts/rehearse-private-pilot.test.mjs scripts/verify-hosted-store.test.mjs scripts/deploy-store-acquisition-preview.test.mjs scripts/discover-store-backend.test.mjs scripts/check-live-commercial-backend.test.mjs",
     "verify:hosted-store": "node scripts/verify-hosted-store.mjs",
     "discover:store-backend": "node scripts/discover-store-backend.mjs",
     "rehearse:private-pilot": "node scripts/rehearse-private-pilot.mjs",
