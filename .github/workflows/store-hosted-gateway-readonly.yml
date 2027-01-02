@@ -2,23 +2,36 @@ name: Webstore existing hosted gateway diagnostic (read only)
 on:
   push:
     branches: [review/store-hosted-gateway-readonly]
-    paths: ['scripts/inspect-store-hosted-gateway.mjs','scripts/inspect-store-hosted-gateway.test.mjs','.github/workflows/store-hosted-gateway-readonly.yml']
+    paths: ['scripts/inspect-store-pr6-hosted.mjs','scripts/inspect-store-pr6-hosted.test.mjs','.github/workflows/store-hosted-gateway-readonly.yml']
 permissions:
   contents: read
 jobs:
   inspect:
     if: github.repository == 'amaechiu-del/domislink-store'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4f6a56cbbccbccd8e00d87a94ff036ca538fb08e
+          path: candidate
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Test scoped read-only diagnostic
-        run: node --test scripts/inspect-store-hosted-gateway.test.mjs
-      - name: Inspect the previously uploaded immutable candidate and canonical routes
+      - name: Verify read-only metadata projection boundaries
+        run: node --test scripts/inspect-store-pr6-hosted.test.mjs
+      - name: Rebuild exact candidate with public identity and checkout disabled
+        working-directory: candidate
+        run: |
+          test "$(git rev-parse HEAD)" = 4f6a56cbbccbccd8e00d87a94ff036ca538fb08e
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Read existing immutable preview and Store Worker metadata only
         env:
           CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
           CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
-        run: node scripts/inspect-store-hosted-gateway.mjs
+        run: node scripts/inspect-store-pr6-hosted.mjs candidate
