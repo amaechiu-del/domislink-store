@@ -1433,7 +1433,7 @@ test('sandbox policy version is owner-configured, immutable, exact at max safe g
  const {configureResellerPolicy,resellerLedger}=await import('./reseller-finance.mjs')
  const {reconciliationCsv}=await import('../../../shared/store-reconciliation-export.mjs')
  const owner={tenantId:'tenant-a',buyerSubject:'owner-a'}, agent={tenantId:'tenant-a',buyerSubject:'agent-a'}
- sql.exec(`INSERT INTO store_buyer_memberships VALUES('tenant-a','agent-a',1);
+ sql.exec(`INSERT INTO store_buyer_memberships VALUES('tenant-a','agent-a',1),('tenant-a','owner-a',1);
  INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state) VALUES('tenant-a','agent-a','agent-a','approved');
  UPDATE store_catalog SET sandbox_merchant_id='merchant-a',amount_minor=9007199254740991 WHERE tenant_id='tenant-a' AND sku='demo';`)
  assert.throws(()=>configureResellerPolicy(db,owner,{expected_version:0,agent_bps:9000,platform_bps:2000}))
@@ -1494,7 +1494,8 @@ test('sandbox policy version is owner-configured, immutable, exact at max safe g
 
 
 test('financial policy HTTP is opt-in sandbox only and restricted to configured owner',async t=>{
- const {db}=fixture(t)
+ const {db,sql}=fixture(t)
+ sql.exec("INSERT INTO store_buyer_memberships VALUES('tenant-a','owner-a',1)")
  const auth=async token=>({tenantId:'tenant-a',buyerSubject:token})
  const attrs={db,authenticate:auth,resellers:true,resellerFinance:true,resellerPolicyOwner:'owner-a'}
  const requestPolicy=token=>new Request('https://store.example/v1/store/reseller-policy',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({expected_version:0,agent_bps:0,platform_bps:0})})
@@ -1536,7 +1537,7 @@ test('atomic bulk merchant draft import previews, protects existing catalog and 
 
 test('agent review HTTP filters allowed states and protects independent tenant reviewer access',async t=>{
  const {db,sql}=fixture(t)
- sql.exec("INSERT INTO store_catalog_reviewers VALUES('tenant-a','reviewer',1),('tenant-a','agent',1),('tenant-b','foreign',1)")
+ sql.exec("INSERT INTO store_catalog_reviewers VALUES('tenant-a','reviewer',1),('tenant-a','agent',1),('tenant-b','foreign',1); INSERT INTO store_buyer_memberships VALUES ('tenant-a','agent',1),('tenant-a','reviewer',1),('tenant-b','foreign',1)")
  const handle=createPurchaseHandler({db,resellers:true,authenticate:async token=>({tenantId:token==='foreign'?'tenant-b':'tenant-a',buyerSubject:token})})
  const call=(token,path,method='GET',data)=>handle(new Request('https://store.example/v1/store/'+path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})}))
  const queue='reseller-reviews'
@@ -1717,4 +1718,143 @@ test('public product handoff uses exact reviewed file listing and atomically rec
  assert.equal((await call(order,'buyer-a','PUT',quote)).status,404)
  assert.equal((await call('orders/'+crypto.randomUUID(),'buyer-a','PUT',quote)).status,404)
  assert.equal(sql.prepare('SELECT COUNT(*) n FROM central_pay_orders').get().n,1)
+})
+
+
+test('approved agent sees only own admitted sandbox status, not buyer data or live earnings',async t=>{
+ const {db,sql}=fixture(t)
+ const {configureResellerPolicy,resellerProgress}=await import('./reseller-finance.mjs')
+ const identity={tenantId:'tenant-a',buyerSubject:'agent-a'}
+ sql.exec(`INSERT INTO store_buyer_memberships VALUES('tenant-a','agent-a',1),('tenant-a','agent-b',1),('tenant-a','owner-a',1),('tenant-a','pending-agent',1),('tenant-a','empty-agent',1),('tenant-b','agent-a',1);
+ INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state) VALUES('tenant-a','agent-a','agent-a','approved'),('tenant-a','agent-b','agent-b','approved'),('tenant-a','pending-agent','pending-agent','pending'),('tenant-a','empty-agent','empty-agent','approved'),('tenant-b','agent-a','agent-a','approved');
+ UPDATE store_catalog SET sandbox_merchant_id='merchant-a' WHERE tenant_id='tenant-a' AND sku='demo';
+ INSERT INTO store_catalog(tenant_id,sku,product_id,country_code,amount_minor,currency,enabled,sandbox_merchant_id) VALUES('tenant-a','demo','pay-product-us','US',300,'USD',1,'merchant-a');`)
+ await configureResellerPolicy(db,{tenantId:'tenant-a',buyerSubject:'owner-a'},{expected_version:0,agent_bps:1500,platform_bps:500})
+ async function sale(id,state,tenantId='tenant-a',agent='agent-a',finance=true,countryCode='NG'){
+  const quote=await createPayOrder(db,{...request,tenantId,orderId:id,countryCode,resellerSlug:agent,sandboxCheckout:true,resellerFinance:finance})
+  if(state==='quote')return
+  sql.prepare('INSERT INTO store_sandbox_checkout_sessions(tenant_id,order_id,buyer_email) VALUES(?,?,?)').run(tenantId,id,'synthetic-buyer@example.invalid')
+  if(state==='pending')return
+  const intent='fixture-'+id
+  sql.prepare('UPDATE central_pay_orders SET central_intent_id=? WHERE tenant_id=? AND order_id=?').run(intent,tenantId,id)
+  if(state==='malformed'){
+   sql.prepare('INSERT INTO store_verified_purchases(tenant_id,order_id,intent_id,sku,amount_minor,currency) VALUES(?,?,?,?,?,?)').run(tenantId,id,intent,quote.sku,1,quote.currency);return
+  }
+  await recordVerifiedPurchase(db,{paymentStatus:async()=>({payment:{id:intent,status:'succeeded',amount_minor:quote.amount_minor,currency:quote.currency}})},{tenantId,orderId:id})
+  if(state==='refunded')sql.prepare('UPDATE store_verified_purchases SET refunded_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND order_id=?').run(tenantId,id)
+ }
+ await sale('pending-1','pending')
+ await sale('alloc-1','verified')
+ await sale('reverse-1','refunded')
+ await sale('unallocated-1','verified','tenant-a','agent-a',false)
+ await sale('refund-unallocated','refunded','tenant-a','agent-a',false)
+ await sale('malformed-1','malformed')
+ await sale('pending-us','pending','tenant-a','agent-a',true,'US')
+ await sale('not-admitted','quote')
+ await sale('different-agent','pending','tenant-a','agent-b')
+ await sale('different-tenant','pending','tenant-b','agent-a',false)
+ let ssoReads=0
+ const worker=createStoreWorker(async(url,opts)=>{assert.equal(url,'https://sso.domislink.com/oauth/userinfo');ssoReads++;return Response.json({sub:opts.headers.Authorization.slice(7),aud:'fixture-store'})})
+ const env={STORE_DB:db,STORE_TENANT_ID:'tenant-a',STORE_OIDC_CLIENT_ID:'fixture-store',STORE_CHECKOUT_MODE:'sandbox',PAY_SANDBOX:{fetch(){assert.fail('progress must never call Pay')}},STORE_RESELLERS_ENABLED:'true',STORE_RESELLER_FINANCE_ENABLED:'true',STORE_RESELLER_POLICY_OWNER_SUBJECT:'owner-a'}
+ const endpoint='https://store.example/v1/store/reseller-progress'
+ const call=(token='agent-a',query='',overrides={},method='GET')=>worker.fetch(new Request(endpoint+query,{method,headers:token?{Authorization:'Bearer '+token}:{}}),{...env,...overrides})
+ for(const subject of ['pending-agent','owner-a'])assert.equal((await call(subject)).status,404)
+ assert.equal((await call(null)).status,401)
+ assert.equal((await call('agent-a','?agent=agent-b')).status,400)
+ assert.equal((await call('agent-a','?after=x')).status,400)
+ assert.equal((await call('agent-a','',{},'POST')).status,405)
+ assert.equal((await call('agent-a','',{STORE_RESELLERS_ENABLED:'false'})).status,404)
+ assert.equal((await call('agent-a','',{STORE_RESELLER_FINANCE_ENABLED:'false'})).status,404)
+ assert.equal((await call('agent-a','',{STORE_CHECKOUT_MODE:'disabled'})).status,404)
+ const response=await call()
+ assert.equal(response.status,200)
+ assert.match(response.headers.get('cache-control'),/private, no-store/)
+ const report=await response.json()
+ assert.deepEqual(report,{evidence:'sandbox_only',scope:'approved_agent',payouts_enabled:false,items:[{currency:'NGN',admitted_checkouts:6,awaiting_verification:1,verified_unallocated:1,allocated:1,reversed:1,refunded_unallocated:1,needs_review:1},{currency:'USD',admitted_checkouts:1,awaiting_verification:1,verified_unallocated:0,allocated:0,reversed:0,refunded_unallocated:0,needs_review:0}]})
+ assert.doesNotMatch(JSON.stringify(report),/order_id|buyer|intent|minor|merchant|tenant-a|alloc-1/)
+ assert.deepEqual((await (await call('empty-agent')).json()).items,[])
+ assert.equal((await (await call('agent-b')).json()).items[0].admitted_checkouts,1)
+ assert.equal((await (await call('agent-a','',{STORE_TENANT_ID:'tenant-b'})).json()).items[0].admitted_checkouts,1)
+ // Revoke just after authentication: the report query itself denies stale permission.
+ sql.exec("UPDATE store_buyer_memberships SET active=0 WHERE tenant_id='tenant-a' AND buyer_subject='agent-a'")
+ assert.equal(await resellerProgress(db,identity),null)
+ assert.equal((await call()).status,401)
+ sql.exec("UPDATE store_buyer_memberships SET active=1 WHERE tenant_id='tenant-a' AND buyer_subject='agent-a'; UPDATE store_reseller_storefronts SET state='suspended' WHERE tenant_id='tenant-a' AND agent_subject='agent-a'")
+ assert.equal(await resellerProgress(db,identity),null)
+ assert.equal((await call()).status,404)
+ assert.ok(ssoReads>0)
+})
+
+
+test('purchase library hides an otherwise active grant if the order or payment snapshot no longer matches', async t => {
+  const { db, sql, verify } = await downloadFixture(t)
+  await verify()
+  await grantPurchaseEntitlement(db, request)
+  const handle = createPurchaseHandler({
+    db,
+    authenticate: async () => request,
+    pay: { paymentStatus() { assert.fail('library must never contact Pay') } },
+    files: { get() { assert.fail('library must never read R2') } },
+  })
+  const list = async () => {
+    const response = await handle(new Request('https://store.example/v1/store/purchases', {
+      headers: { Authorization: 'Bearer fixture' },
+    }))
+    assert.equal(response.status, 200)
+    return (await response.json()).items
+  }
+  assert.equal((await list()).length, 1)
+  for (const [column, altered, original] of [
+    ['buyer_subject','buyer-b','buyer-a'],
+    ['central_intent_id','other-intent','pay-intent'],
+    ['sku','other-sku','demo'],
+    ['amount_minor',3000,2500],
+    ['currency','USD','NGN'],
+  ]) {
+    sql.prepare('UPDATE central_pay_orders SET '+column+'=?').run(altered)
+    assert.deepEqual(await list(), [], column+' mismatch')
+    sql.prepare('UPDATE central_pay_orders SET '+column+'=?').run(original)
+    assert.equal((await list()).length, 1)
+  }
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM store_purchase_entitlements').get().count, 1)
+})
+
+test('receipt is never released if purchase identity changes during Pay verification', async t => {
+  const { db, sql, verify } = await downloadFixture(t)
+  await verify()
+  await grantPurchaseEntitlement(db, request)
+  const receipt={receipt_id:'fixture-receipt',amount_minor:2500,currency:'NGN',
+    occurred_at:'2027-01-02T00:00:00Z',external_reference:'fixture-ref',merchant_name:'Fixture'}
+  const handle=createPurchaseHandler({
+    db,authenticate:async()=>request,
+    pay:{async paymentStatus(){
+      sql.exec("UPDATE store_verified_purchases SET sku='other-sku'")
+      return {payment:succeededPayment,receipt}
+    }},
+    files:{get(){assert.fail('receipt may not read R2')}},
+  })
+  const response=await handle(new Request('https://store.example/v1/store/orders/order-1/receipt',{
+    headers:{Authorization:'Bearer fixture'},
+  }))
+  assert.equal(response.status,409)
+  assert.equal(await response.text(),'')
+  assert.equal(sql.prepare('SELECT revoked_at FROM store_purchase_entitlements').get().revoked_at,null)
+})
+
+test('a refund cannot revoke a mismatched purchase during verification',async t=>{
+  const {db,sql,verify}=await downloadFixture(t)
+  await verify()
+  await grantPurchaseEntitlement(db,request)
+  const handle=createPurchaseHandler({
+    db,authenticate:async()=>request,
+    pay:{async paymentStatus(){
+      sql.exec("UPDATE store_verified_purchases SET sku='other-sku'")
+      return {payment:{...succeededPayment,status:'refunded'}}
+    }},
+  })
+  assert.equal((await handle(new Request('https://store.example/v1/store/orders/order-1/receipt',{
+    headers:{Authorization:'Bearer fixture'},
+  }))).status,404)
+  assert.equal(sql.prepare('SELECT refunded_at FROM store_verified_purchases').get().refunded_at,null)
+  assert.equal(sql.prepare('SELECT revoked_at FROM store_purchase_entitlements').get().revoked_at,null)
 })

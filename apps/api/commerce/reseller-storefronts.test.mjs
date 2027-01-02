@@ -9,7 +9,9 @@ test('reseller approval is tenant scoped, cannot self-approve, and suspension re
  const sqlite=new DatabaseSync(':memory:')
  sqlite.exec(readFileSync(new URL('../migrations/0027_reseller_storefronts.sql',import.meta.url),'utf8'))
  sqlite.exec(readFileSync(new URL('../migrations/0030_reseller_curated_products.sql',import.meta.url),'utf8'))
- sqlite.exec(`CREATE TABLE store_catalog_reviewers (tenant_id, buyer_subject, active);
+ sqlite.exec(readFileSync(new URL('../migrations/0004_store_memberships.sql',import.meta.url),'utf8'))
+ sqlite.exec(`INSERT INTO store_buyer_memberships VALUES ('a','self',1),('a','second',1),('a','reviewer',1),('b','other',1);
+ CREATE TABLE store_catalog_reviewers (tenant_id, buyer_subject, active);
  INSERT INTO store_catalog_reviewers VALUES ('a','reviewer',1),('a','self',1),('b','other',1);
  CREATE TABLE store_catalog_submissions(tenant_id,merchant_id,country_code,public_id,title,category,description,amount_minor,currency,public_visible,public_consent,decision,withdrawn_at,sku);
  CREATE TABLE store_merchant_owners(tenant_id,merchant_id,active);
@@ -31,6 +33,11 @@ test('reseller approval is tenant scoped, cannot self-approve, and suspension re
  assert.equal(await decideReseller(db,agent,'lagos-agent',{state:'approved'}),undefined)
  assert.equal(await decideReseller(db,{tenantId:'b',buyerSubject:'other'},'lagos-agent',{state:'approved'}),undefined)
  assert.equal((await publicView()).status,404)
+ sqlite.exec("UPDATE store_buyer_memberships SET active=0 WHERE tenant_id='a' AND buyer_subject='self'")
+ assert.equal(await decideReseller(db,reviewer,'lagos-agent',{state:'approved'}),undefined)
+ assert.equal(await getReseller(db,agent),undefined)
+ assert.equal((await pendingResellers(db,reviewer,'')).items.length,1)
+ sqlite.exec("UPDATE store_buyer_memberships SET active=1 WHERE tenant_id='a' AND buyer_subject='self'")
  assert.equal((await decideReseller(db,reviewer,'lagos-agent',{state:'approved'})).state,'approved')
  const page=await (await publicView()).json()
  assert.equal(page.agent_slug,'lagos-agent')
@@ -54,8 +61,15 @@ test('reseller approval is tenant scoped, cannot self-approve, and suspension re
  assert.deepEqual(await saveResellerCuration(db,agent,{public_ids:[next],expected_revision:1}),{public_ids:[next],revision:2,selected_items:[{public_id:next,available:true,title:'Another guide'}]})
  assert.deepEqual(await saveResellerCuration(db,agent,{public_ids:null,expected_revision:2}),{public_ids:null,revision:3,selected_items:[]})
  assert.equal((await (await publicView()).json()).items.length,1)
+ sqlite.exec("UPDATE store_buyer_memberships SET active=0 WHERE tenant_id='a' AND buyer_subject='self'")
+ assert.equal((await publicView()).status,404)
+ assert.equal(await readResellerCuration(db,agent),null)
+ assert.equal(await saveResellerCuration(db,agent,{public_ids:[next],expected_revision:3}),null)
+ assert.equal(await enrollReseller(db,{...agent,buyerSubject:'missing'},{slug:'new-storefront'}),undefined)
  assert.equal(await decideReseller(db,reviewer,'lagos-agent',{state:'rejected'}),undefined)
  assert.equal((await decideReseller(db,reviewer,'lagos-agent',{state:'suspended'})).state,'suspended')
+ assert.equal(await getReseller(db,agent),undefined)
+ sqlite.exec("UPDATE store_buyer_memberships SET active=1 WHERE tenant_id='a' AND buyer_subject='self'")
  assert.equal((await getReseller(db,agent)).state,'suspended')
  assert.equal((await publicView()).status,404)
  sqlite.close()

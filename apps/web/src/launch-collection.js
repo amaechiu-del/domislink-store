@@ -52,3 +52,21 @@ export function launchPackLink(sku){
  url.searchParams.set('pack',sku);url.hash='launch'
  return url.href
 }
+
+
+export function formatLaunchComparison(value){
+ const items=normalizeLaunchShortlist(value).map(sku=>launchCollection.find(item=>item.sku===sku))
+ if(!items.length)return ''
+ return [
+  'DomisLink Webstore — launch pack comparison',
+  'UNPUBLISHED PREVIEW ONLY — not for sale. This is not an order, price quote, stock record or download entitlement.',
+  ...items.map(item=>[
+   item.title,
+   'SKU: '+item.sku,
+   'Category: '+item.category,
+   'Format: '+item.format,
+   'Contents: '+item.description,
+   'Public preview: '+launchPackLink(item.sku)
+  ].join('\n'))
+ ].join('\n\n')
+}

@@ -1,7 +1,8 @@
 import {spawnSync} from 'node:child_process'
-import {realpath,readFile} from 'node:fs/promises'
+import {realpath,readFile,writeFile} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 import {verifyPreview} from './verify-pages-preview.mjs'
+import {gatewayRoutes,planDisabledCatalogPreview,verifyDisabledCatalogPreview} from './public-catalog-gateway-preview.mjs'
 import {resolve} from 'node:path'
 import {pathToFileURL,fileURLToPath} from 'node:url'
 
@@ -65,11 +66,17 @@ async function main(){
  const env=process.env
  // Verify ref, repo, token presence and account before any network call.
  validateTarget({name:PROJECT,production_branch:'main'},env)
- const args=validateTarget(await existingProject(env),env)
+ const project=await existingProject(env)
+ const args=validateTarget(project,env)
+ const plan=planDisabledCatalogPreview(project)
+ console.log(JSON.stringify({public_catalog_binding_inventory:{preview:plan.preview,production:plan.production},canonical_id:plan.canonical_id}))
  const dist=resolve(root,'apps/web/dist')
  if(await realpath(dist)!==dist)throw new Error('Unexpected build output path')
  const built=spawnSync('node',[resolve(root,'scripts/verify-pages-preview.mjs')],{cwd:root,stdio:'inherit'})
  if(built.status!==0)throw new Error('Static build verification failed')
+ // Only the exact public-catalogue path invokes Functions. Keep the static build
+ // inventory unchanged until the validated preview deployment step.
+ await writeFile(resolve(dist,'_routes.json'),JSON.stringify(gatewayRoutes)+'\n',{flag:'wx'})
  const upload=spawnSync('npx',['--offline','--yes','wrangler@4.170.0',...args],{cwd:root,stdio:'inherit',env})
  if(upload.status!==0)throw new Error('Pages preview upload failed')
  // Confirm immutable preview evidence rather than infer success from stdout.
@@ -80,7 +87,10 @@ async function main(){
  const deployment=result.success===true&&Array.isArray(result.result)?matchingPreview(result.result,env.GITHUB_SHA):null
  if(!deployment)throw new Error('Upload completed but exact successful preview is not yet visible')
  const assets=await verifyHostedPreview(deployment.url,dist)
- console.log(JSON.stringify({preview:deployment.url,deployment_id:deployment.id,commit:env.GITHUB_SHA,assets}))
+ const gateway=await verifyDisabledCatalogPreview(deployment.url)
+ const after=await existingProject(env)
+ if(after.canonical_deployment?.id!==plan.canonical_id)throw new Error('Canonical production changed during preview verification')
+ console.log(JSON.stringify({preview:deployment.url,deployment_id:deployment.id,commit:env.GITHUB_SHA,assets,...gateway,canonical_unchanged:true}))
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  main().catch(error=>{console.error(error.message);process.exitCode=1})

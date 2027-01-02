@@ -1,8 +1,8 @@
 import {serviceSkus} from '../../../shared/store-service-products.mjs'
 const serviceMarks=serviceSkus.map(()=>'?').join(',')
-import {validResellerSlug} from './reseller-storefronts.mjs'
-import {isStoreCategory} from '../../../shared/store-categories.mjs'
+import {parseCatalogQuery,validateCatalogPublicPage} from '../../../shared/public-catalog-contract.mjs'
 import {merchantIdentifier} from './merchant-identifiers.mjs'
+import {activeResellerMember} from './reseller-storefronts.mjs'
 import {reviewerAccess} from './catalog-review.mjs'
 
 const activeMerchant=`EXISTS(SELECT 1 FROM store_merchant_owners AS owner
@@ -11,7 +11,6 @@ const ownerAccess=`EXISTS(SELECT 1 FROM store_merchant_owners AS owner
  WHERE owner.tenant_id=submission.tenant_id AND owner.merchant_id=submission.merchant_id AND owner.buyer_subject=? AND owner.active=1)`
 const output='submission_id, public_consent, public_visible, public_revision'
 const validRevision=value=>Number.isSafeInteger(value)&&value>=0&&value<Number.MAX_SAFE_INTEGER
-const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 export function setPublicConsent(db,identity,merchantId,submissionId,input){
  const {consent,expected_revision}=input
@@ -59,31 +58,28 @@ export async function publicCatalogResponse(request,env){
  if(env.STORE_PUBLIC_CATALOG_ENABLED!=='true')return reply(404)
  if(request.method!=='GET')return new Response(null,{status:405,headers:{...headers,Allow:'GET'}})
  if(!env.STORE_TENANT_ID)return reply(503)
- const params=new URL(request.url).searchParams
- const keys=['country','q','category','currency','after','agent']
- if([...params.keys()].some(key=>!keys.includes(key))||keys.some(key=>params.getAll(key).length>1))return reply(400)
- const country=params.get('country'),category=params.get('category')??'',currency=params.get('currency')??'',after=params.get('after')??'',q=(params.get('q')??'').trim()
- if(!/^[A-Z]{2}$/.test(country??'')||(category&&!isStoreCategory(category))||(currency&&!/^[A-Z]{3}$/.test(currency))||
-  (after&&!uuid.test(after))||q.length>100||/[\u0000-\u001f\u007f]/.test(q))return reply(400)
- const agent=params.get('agent')
- if(agent!==null){
-  if(env.STORE_RESELLERS_ENABLED!=='true')return reply(404)
-  if(!validResellerSlug(agent))return reply(400)
- }
+ let scope
+ try{scope=parseCatalogQuery(new URL(request.url).search)}catch{return reply(400)}
+ const {country,category,currency,after,q,agent}=scope
+ if(agent!==null&&env.STORE_RESELLERS_ENABLED!=='true')return reply(404)
  try{
-  if(agent && !await env.STORE_DB.prepare(
-   "SELECT slug FROM store_reseller_storefronts WHERE tenant_id=? AND slug=? AND state='approved'"
-  ).bind(env.STORE_TENANT_ID,agent).first())return reply(404)
+  const activeAgent=()=>env.STORE_DB.prepare(
+   `SELECT slug FROM store_reseller_storefronts AS agent WHERE tenant_id=? AND slug=? AND state='approved' AND ${activeResellerMember}`
+  ).bind(env.STORE_TENANT_ID,agent).first()
+  if(agent && !await activeAgent())return reply(404)
   const {results}=await env.STORE_DB.prepare(`SELECT public_id,title,category,description,amount_minor,currency
    FROM store_catalog_submissions AS submission
    WHERE tenant_id=? AND country_code=? AND public_id>? AND public_visible=1 AND public_consent=1
    AND decision='approved' AND withdrawn_at IS NULL AND ${activeMerchant}
    AND UPPER(submission.sku) NOT IN (${serviceMarks})
-   ${agent?`AND EXISTS (SELECT 1 FROM store_reseller_storefronts WHERE tenant_id=submission.tenant_id AND slug=? AND state='approved' AND (curated_public_ids IS NULL OR EXISTS(SELECT 1 FROM json_each(curated_public_ids) WHERE value=submission.public_id)))`:''}
+   ${agent?`AND EXISTS (SELECT 1 FROM store_reseller_storefronts AS agent WHERE tenant_id=submission.tenant_id AND slug=? AND state='approved' AND ${activeResellerMember} AND (curated_public_ids IS NULL OR EXISTS(SELECT 1 FROM json_each(curated_public_ids) WHERE value=submission.public_id)))`:''}
    AND (?='' OR category=?) AND (?='' OR currency=?)
    AND (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(description),lower(?))>0)
    ORDER BY public_id LIMIT 26`).bind(env.STORE_TENANT_ID,country,after,...serviceSkus,...(agent?[agent]:[]),category,category,currency,currency,q,q,q).all()
+  // The SQL filtering is the authorization point. Recheck before returning
+  // a storefront URL if the independent membership was revoked meanwhile.
+  if(agent && !await activeAgent())return reply(404)
   const items=results.slice(0,25)
-  return reply(200,{country_code:country,items,next_cursor:results.length>25?items.at(-1).public_id:null,checkout_enabled:false,...(agent?{agent_slug:agent}:{})})
+  return reply(200,validateCatalogPublicPage({country_code:country,items,next_cursor:results.length>25?items.at(-1).public_id:null,checkout_enabled:false,...(agent?{agent_slug:agent}:{})},scope))
  }catch{return reply(503)}
 }

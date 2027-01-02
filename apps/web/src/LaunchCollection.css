@@ -38,3 +38,9 @@
 .launch-share-label{display:grid;gap:.5rem;max-width:100%;margin-bottom:1rem;font-size:.9rem;font-weight:700}
 .launch-share-label input{min-width:0;width:100%;font:inherit;min-height:44px;padding:.5rem;border:1px solid #637366;border-radius:.4rem}
 .launch-share-label button{justify-self:start}
+
+
+.comparison-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
+.launch-summary-label{display:grid;gap:.5rem;margin-top:1rem;font-size:.9rem;font-weight:700;min-width:0}
+.launch-summary-label textarea{min-width:0;max-width:100%;width:100%;font:inherit;font-weight:400;padding:.8rem;line-height:1.5;resize:vertical;border:1px solid #637366;border-radius:.4rem}
+.launch-summary-label textarea:focus-visible{outline:3px solid #345a90;outline-offset:3px}
