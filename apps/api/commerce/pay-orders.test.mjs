@@ -1433,7 +1433,7 @@ test('sandbox policy version is owner-configured, immutable, exact at max safe g
  const {configureResellerPolicy,resellerLedger}=await import('./reseller-finance.mjs')
  const {reconciliationCsv}=await import('../../../shared/store-reconciliation-export.mjs')
  const owner={tenantId:'tenant-a',buyerSubject:'owner-a'}, agent={tenantId:'tenant-a',buyerSubject:'agent-a'}
- sql.exec(`INSERT INTO store_buyer_memberships VALUES('tenant-a','agent-a',1);
+ sql.exec(`INSERT INTO store_buyer_memberships VALUES('tenant-a','agent-a',1),('tenant-a','owner-a',1);
  INSERT INTO store_reseller_storefronts(tenant_id,agent_subject,slug,state) VALUES('tenant-a','agent-a','agent-a','approved');
  UPDATE store_catalog SET sandbox_merchant_id='merchant-a',amount_minor=9007199254740991 WHERE tenant_id='tenant-a' AND sku='demo';`)
  assert.throws(()=>configureResellerPolicy(db,owner,{expected_version:0,agent_bps:9000,platform_bps:2000}))
@@ -1494,7 +1494,8 @@ test('sandbox policy version is owner-configured, immutable, exact at max safe g
 
 
 test('financial policy HTTP is opt-in sandbox only and restricted to configured owner',async t=>{
- const {db}=fixture(t)
+ const {db,sql}=fixture(t)
+ sql.exec("INSERT INTO store_buyer_memberships VALUES('tenant-a','owner-a',1)")
  const auth=async token=>({tenantId:'tenant-a',buyerSubject:token})
  const attrs={db,authenticate:auth,resellers:true,resellerFinance:true,resellerPolicyOwner:'owner-a'}
  const requestPolicy=token=>new Request('https://store.example/v1/store/reseller-policy',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({expected_version:0,agent_bps:0,platform_bps:0})})
