@@ -10,14 +10,14 @@ export default function PublicCatalog(){
  const [category,setCategory]=useState('')
  const [search,setSearch]=useState('')
  const [page,setPage]=useState(null)
- const [busy,setBusy]=useState(Boolean(agent))
+ const [busy,setBusy]=useState(!invalid)
  const [message,setMessage]=useState('')
  useEffect(()=>{
-  if(!agent)return
+  if(invalid)return
   let current=true
-  fetchPublicCatalog({country:'NG',agent}).then(result=>{if(current)setPage(result)},error=>{if(current)setMessage(error.message)}).finally(()=>{if(current)setBusy(false)})
+  fetchPublicCatalog({country:'NG',...(agent?{agent}:{})}).then(result=>{if(current)setPage(result)},error=>{if(current)setMessage(error.message)}).finally(()=>{if(current)setBusy(false)})
   return ()=>{current=false}
- },[agent])
+ },[agent,invalid])
  async function load(after=''){
   if(invalid)return
   setBusy(true);setMessage('')
@@ -34,12 +34,12 @@ export default function PublicCatalog(){
    <p>Only merchant-authorized, independently reviewed listings appear here. Listed prices are informational; checkout is not available in this showcase.</p>
   </div></div>
   {invalid?<p>This storefront link could not be verified. <a href="/#published">Browse the central catalog</a></p>:<form className="public-filters" onSubmit={event=>{event.preventDefault();load()}}>
-   <label>Country <input required maxLength={2} pattern="[A-Za-z]{2}" value={country} disabled={busy} onChange={event=>{setCountry(event.target.value);setPage(null)}}/></label>
-   <label>Category <select value={category} disabled={busy} onChange={event=>{setCategory(event.target.value);setPage(null)}}><option value="">All categories</option>{Object.entries(storeCategories).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
-   <label>Search <input type="search" maxLength={100} value={search} disabled={busy} onChange={event=>{setSearch(event.target.value);setPage(null)}}/></label>
+   <label>Country <input required maxLength={2} pattern="[A-Za-z]{2}" value={country} disabled={busy} onChange={event=>{setCountry(event.target.value);setPage(null);setMessage('')}}/></label>
+   <label>Category <select value={category} disabled={busy} onChange={event=>{setCategory(event.target.value);setPage(null);setMessage('')}}><option value="">All categories</option>{Object.entries(storeCategories).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+   <label>Search <input type="search" maxLength={100} value={search} disabled={busy} onChange={event=>{setSearch(event.target.value);setPage(null);setMessage('')}}/></label>
    <button type="submit" className="add-button" disabled={busy}>{busy?'Loading…':'Browse published products'}</button>
   </form>}
-  <p role="status">{message}</p>
+  <p role="status" aria-live="polite">{busy?'Checking published products…':message||(!invalid&&!page?'Choose a market and browse published products.':'')}</p>
   {page && (page.items.length?<div className="product-grid">{page.items.map(item=><article key={item.public_id} className="product-card public-product">
    <div className="product-copy"><span className="product-category">{storeCategories[item.category]}</span><h3>{item.title}</h3></div>
    {item.description&&<p>{item.description}</p>}

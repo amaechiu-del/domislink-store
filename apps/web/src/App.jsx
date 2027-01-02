@@ -1,6 +1,6 @@
 import PublicCatalog from './PublicCatalog.jsx'
 import StoreBrand from './StoreBrand.jsx'
-import {launchCollection,launchCategories,filterLaunchCollection,readLaunchShortlist,toggleLaunchShortlist,saveLaunchShortlist,launchPackQuery,launchPackLink,LAUNCH_SHORTLIST_LIMIT} from './launch-collection.js'
+import {launchCollection,launchCategories,filterLaunchCollection,readLaunchShortlist,toggleLaunchShortlist,saveLaunchShortlist,launchPackQuery,launchPackLink,formatLaunchComparison,LAUNCH_SHORTLIST_LIMIT} from './launch-collection.js'
 import {useEffect,useMemo,useState} from 'react'
 import './App.css'
 import './LaunchCollection.css'
@@ -11,10 +11,12 @@ export default function App(){
  const [shortlist,setShortlist]=useState(()=>{try{return readLaunchShortlist(window.localStorage)}catch{return []}})
  const [comparisonNotice,setComparisonNotice]=useState('')
  const [shareLink,setShareLink]=useState(null)
+ const [showComparisonSummary,setShowComparisonSummary]=useState(false)
  const [notice,setNotice]=useState('')
  const [installPrompt,setInstallPrompt]=useState(null)
  const [standalone,setStandalone]=useState(()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true)
  const visible=useMemo(()=>filterLaunchCollection(activeCategory,search),[activeCategory,search])
+ const summary=useMemo(()=>formatLaunchComparison(shortlist),[shortlist])
  const compared=useMemo(()=>shortlist.map(sku=>launchCollection.find(pack=>pack.sku===sku)).filter(Boolean),[shortlist])
  function comparePack(sku){
   const result=toggleLaunchShortlist(shortlist,sku)
@@ -25,6 +27,7 @@ export default function App(){
  }
  function clearComparison(){
   setShortlist([])
+  setShowComparisonSummary(false)
   try{setComparisonNotice(saveLaunchShortlist(window.localStorage,[])?'Comparison shortlist cleared.':'Comparison cleared for this visit.')}
   catch{setComparisonNotice('Comparison cleared for this visit.')}
  }
@@ -33,6 +36,12 @@ export default function App(){
   setShareLink({sku,url})
   try{await navigator.clipboard.writeText(url);setComparisonNotice('Public pack preview link copied. The pack is not for sale.')}
   catch{setComparisonNotice('Select and copy the public pack link below. The pack is not for sale.')}
+ }
+ async function copyComparisonSummary(){
+  if(!summary)return
+  setShowComparisonSummary(true)
+  try{await navigator.clipboard.writeText(summary);setComparisonNotice('Unpublished comparison copied. This is not a purchase or price quote.')}
+  catch{setComparisonNotice('Select and copy the comparison text below.')}
  }
  useEffect(()=>{
   function onInstallPrompt(event){event.preventDefault();setInstallPrompt(event)}
@@ -117,7 +126,14 @@ export default function App(){
     {compared.length?<><div className="launch-compare-grid">{compared.map(item=><article key={item.sku} className="launch-compare-item">
        <p className="launch-badge-inline">UNPUBLISHED · NOT FOR SALE</p><h3>{item.title}</h3><dl><dt>SKU</dt><dd>{item.sku}</dd><dt>Category</dt><dd>{item.category}</dd><dt>Format</dt><dd>{item.format}</dd><dt>What it contains</dt><dd>{item.description}</dd></dl>
        <button type="button" onClick={()=>comparePack(item.sku)}>Remove {item.mark}</button></article>)}</div>
-       <button className="clear-comparison" type="button" onClick={clearComparison}>Clear shortlist</button></>:<p>No packs selected. <a href="#launch">Browse the launch collection.</a></p>}
+       <div className="comparison-actions">
+        <button type="button" onClick={copyComparisonSummary}>Copy comparison summary</button>
+        <button type="button" onClick={()=>setShowComparisonSummary(value=>!value)} aria-expanded={showComparisonSummary} aria-controls={showComparisonSummary?"comparison-summary":undefined}>{showComparisonSummary?'Hide summary':'Show summary'}</button>
+        <button type="button" onClick={clearComparison}>Clear shortlist</button>
+       </div>
+       {showComparisonSummary&&<label className="launch-summary-label" id="comparison-summary">Comparison text (public metadata only)
+        <textarea rows={8} readOnly value={summary} onFocus={event=>event.target.select()}/>
+       </label>}</>:<p>No packs selected. <a href="#launch">Browse the launch collection.</a></p>}
    </section>
    <section className="creator-banner" id="about"><span className="creator-flower" aria-hidden="true">✳</span>
     <div><span className="eyebrow">MERCHANTS AND SALES AGENTS</span><h2>Build your <em>storefront.</em></h2><p>Use your DomisLink account to manage merchant drafts or apply for an agent storefront, when those features are enabled.</p></div>

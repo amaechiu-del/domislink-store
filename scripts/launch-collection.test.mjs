@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {launchCollection,filterLaunchCollection,LAUNCH_SHORTLIST_KEY,readLaunchShortlist,normalizeLaunchShortlist,toggleLaunchShortlist,saveLaunchShortlist,launchPackQuery,launchPackLink} from '../apps/web/src/launch-collection.js'
+import {launchCollection,filterLaunchCollection,LAUNCH_SHORTLIST_KEY,readLaunchShortlist,normalizeLaunchShortlist,toggleLaunchShortlist,saveLaunchShortlist,launchPackQuery,launchPackLink,formatLaunchComparison} from '../apps/web/src/launch-collection.js'
 test('launch collection contains only nine completed unpublished metadata records, no price or protected download information',()=>{
  assert.deepEqual(launchCollection.map(p=>p.sku),['DL-BIZ-INV-017','DL-BIZ-BK-015','DL-BIZ-BP-016','DL-BIZ-INVST-037','DL-CRE-ADS-018','DL-CH-ADM-019','DL-BIZ-CUST-038','DL-BIZ-CASH-039','DL-BIZ-MKT-059'])
  for(const item of launchCollection){
@@ -60,4 +60,21 @@ test('shareable pack links show only reviewed static metadata on the verified cu
  for(const bad of ['unknown','../admin','//evil.example','DL-AV-PPL-001']){
   assert.throws(()=>launchPackLink(bad));assert.equal(launchPackQuery(new URLSearchParams({pack:bad})),null)
  }
+})
+
+
+test('comparison text contains only the selected bounded public preview records',()=>{
+ const ids=launchCollection.map(item=>item.sku)
+ const summary=formatLaunchComparison([ids[1],'buyer-subject',ids[1],ids[0],ids[2],ids[3]])
+ assert.match(summary,/UNPUBLISHED PREVIEW ONLY/)
+ assert.match(summary,/not for sale/)
+ assert.ok(summary.indexOf(ids[1])<summary.indexOf(ids[0]))
+ for(const sku of ids.slice(0,3))assert.ok(summary.includes(launchPackLink(sku)))
+ assert.ok(!summary.includes(ids[3]))
+ assert.ok(!summary.includes('buyer-subject'))
+ assert.equal(formatLaunchComparison([]),'')
+ assert.equal(formatLaunchComparison({user:'secret'}),'')
+ const app=readFileSync(new URL('../apps/web/src/App.jsx',import.meta.url),'utf8')
+ assert.match(app,/navigator\.clipboard\.writeText\(summary\)/)
+ assert.match(app,/<textarea rows=\{8\} readOnly value=\{summary\}/)
 })
