@@ -25,6 +25,10 @@ async function open(){
   const req=route.request(),u=new URL(req.url())
   const json=(body,status=200,headers={})=>route.fulfill({status,contentType:'application/json',headers,body:JSON.stringify(body)})
   if(u.origin==='https://sso.domislink.com'&&u.pathname==='/oauth/token'){assert.equal(req.method(),'POST');return json({access_token:'synthetic-token',token_type:'Bearer'},200,{'access-control-allow-origin':origin})}
+  // The original Webstore stylesheet already imports these font families.
+  // Block that exact unauthenticated stylesheet; do not contact the provider.
+  if(u.origin==='https://fonts.googleapis.com'&&u.pathname==='/css2'&&req.method()==='GET'&&req.resourceType()==='stylesheet'&&
+     [...u.searchParams.keys()].join(',')==='family,family,display'&&u.searchParams.getAll('family').join('|')==='DM Sans:wght@400;500;600;700|DM Serif Display:ital@0;1'&&u.searchParams.get('display')==='swap')return route.abort()
   if(u.origin!==origin){unexpected.push(u.origin);return route.abort()}
   if(u.pathname==='/v1/store/public-catalog'){
    publicReads++;assert.equal(req.headers().authorization,undefined)
