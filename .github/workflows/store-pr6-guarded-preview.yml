@@ -1,0 +1,43 @@
+name: Webstore exact PR6 guarded preview only
+on:
+  push:
+    branches: [review/webstore-hosted-preview-pr6-4f6a56c]
+    paths: ['.github/workflows/store-pr6-guarded-preview.yml','scripts/deploy-store-pr6-preview.mjs','scripts/deploy-store-pr6-preview.test.mjs']
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'amaechiu-del/domislink-store' && github.ref == 'refs/heads/review/webstore-hosted-preview-pr6-4f6a56c' && vars.STORE_PREVIEW_UPLOAD_ENABLED == 'true'
+    concurrency:
+      group: domislink-store-review-preview
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify exact integrated candidate source and scope before preparing
+        run: |
+          test "$(git rev-parse HEAD^1)" = 4f6a56cbbccbccd8e00d87a94ff036ca538fb08e
+          test "$(git rev-list --parents -n1 HEAD | wc -w)" = 2
+          test "$(git diff --name-only HEAD^1 HEAD)" = "$(printf '%s\n' .github/workflows/store-pr6-guarded-preview.yml scripts/deploy-store-pr6-preview.mjs scripts/deploy-store-pr6-preview.test.mjs)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Run guard tests before credentials are available
+        run: node --test scripts/deploy-store-pr6-preview.test.mjs
+      - run: npm ci --no-audit --no-fund
+      - name: Rebuild exact public artifact with identity and checkout disabled
+        run: |
+          test -z "${VITE_STORE_OIDC_CLIENT_ID:-}"
+          test -z "${VITE_STORE_SANDBOX_CHECKOUT:-}"
+          npm run build
+      - run: npx --yes wrangler@4.170.0 --version
+      - name: Existing preview upload and bounded immutable acceptance
+        env:
+          STORE_PREVIEW_UPLOAD_ENABLED: ${{ vars.STORE_PREVIEW_UPLOAD_ENABLED }}
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+        run: node scripts/deploy-store-pr6-preview.mjs
