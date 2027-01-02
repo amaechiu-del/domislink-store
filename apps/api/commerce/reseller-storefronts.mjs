@@ -23,8 +23,12 @@ export function enrollReseller(db, identity, input) {
  .bind(input.slug,identity.tenantId,identity.buyerSubject).first()
 }
 
-const isReviewer = `EXISTS (SELECT 1 FROM store_catalog_reviewers
- WHERE tenant_id=store_reseller_storefronts.tenant_id AND buyer_subject=? AND active=1)
+// Reviewer's Central SSO membership must still be active at the moment
+// of the read or decision, even if authentication completed earlier.
+const isReviewer = `EXISTS (SELECT 1 FROM store_catalog_reviewers reviewer
+ JOIN store_buyer_memberships member ON member.tenant_id=reviewer.tenant_id
+ AND member.buyer_subject=reviewer.buyer_subject AND member.active=1
+ WHERE reviewer.tenant_id=store_reseller_storefronts.tenant_id AND reviewer.buyer_subject=? AND reviewer.active=1)
  AND agent_subject<>?`
 
 export async function pendingResellers(db, identity, after, state='pending') {
