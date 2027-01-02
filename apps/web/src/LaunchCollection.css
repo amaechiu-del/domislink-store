@@ -76,3 +76,23 @@
  .store .hero h1{font-size:clamp(2.2rem,10vw,3.4rem);overflow-wrap:anywhere}
  .store .site-footer{flex-wrap:wrap}
 }
+
+/* Public, user-initiated comparison sharing and optional low-decoration mode. */
+.launch-lite-toggle{min-height:44px;border:1px solid #647866;border-radius:.55rem;background:#fff;color:#294b39;padding:.45rem .7rem;font-weight:700;font-size:.85rem;cursor:pointer}
+.launch-lite-toggle[aria-pressed=true]{background:#28483f;color:#fff}
+.comparison-share{margin-top:1rem}
+.comparison-share-tools{margin-top:.75rem;padding:clamp(.8rem,3vw,1.25rem);border:1px solid #cdd6cb;background:#fff;border-radius:.8rem;display:grid;gap:.75rem;overflow-wrap:anywhere}
+.comparison-share-tools h3,.comparison-share-tools p{margin:0}
+.comparison-share-tools label{display:grid;gap:.4rem;font-weight:600;min-width:0}
+.comparison-share-tools input:not([type=checkbox]),.comparison-share-tools textarea{min-width:0;width:100%;font:inherit;min-height:44px;border:1px solid #637366;border-radius:.4rem;padding:.5rem}
+.comparison-share-tools .comparison-actions{margin:0}
+.comparison-qr{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+.comparison-qr svg{max-width:100%;height:auto;border:1px solid #d7ded7;border-radius:.4rem}
+.comparison-qr a,.comparison-whatsapp{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .7rem;text-decoration:underline;color:#28483f;font-weight:700}
+.comparison-share-tools .comparison-consent{display:flex;align-items:center;gap:.6rem;min-height:44px}
+.comparison-consent input{width:1.25rem;height:1.25rem;flex:none}
+.comparison-share-tools pre{white-space:pre-wrap;font-size:.75rem}
+.store-lite .launch-hero-visual,.store-lite .launch-product-art,.store-lite .creator-flower{display:none}
+.store-lite .hero{grid-template-columns:minmax(0,1fr)}
+.store-lite *, .store-lite *::before,.store-lite *::after{animation:none!important;transition:none!important;box-shadow:none!important}
+@media(prefers-reduced-motion:reduce){.store *, .store *::before,.store *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

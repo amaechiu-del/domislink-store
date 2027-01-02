@@ -1,5 +1,7 @@
 import PublicCatalog from './PublicCatalog.jsx'
 import StoreBrand from './StoreBrand.jsx'
+import ComparisonShare from './ComparisonShare.jsx'
+import {readSharedLaunchComparison,readLiteMode,saveLiteMode} from './launch-share.js'
 import {launchCollection,launchCategories,filterLaunchCollection,readLaunchShortlist,toggleLaunchShortlist,saveLaunchShortlist,launchPackQuery,launchPackLink,formatLaunchComparison,LAUNCH_SHORTLIST_LIMIT} from './launch-collection.js'
 import {useEffect,useMemo,useState} from 'react'
 import {applyLocale} from '../../../shared/domislink-sdk/locales.mjs'
@@ -13,8 +15,10 @@ export default function App(){
  const t=useMemo(()=>launchTranslator(locale),[locale])
  const [activeCategory,setActiveCategory]=useState('All')
  const [search,setSearch]=useState(()=>launchPackQuery(new URLSearchParams(window.location.search))??'')
- const [shortlist,setShortlist]=useState(()=>{try{return readLaunchShortlist(window.localStorage)}catch{return []}})
- const [comparisonNotice,setComparisonNotice]=useState('')
+ const [sharedComparison]=useState(()=>readSharedLaunchComparison(new URLSearchParams(window.location.search)))
+ const [shortlist,setShortlist]=useState(()=>{if(sharedComparison.items)return sharedComparison.items;try{return readLaunchShortlist(window.localStorage)}catch{return []}})
+ const [lite,setLite]=useState(()=>{try{return readLiteMode(window.localStorage)}catch{return false}})
+ const [comparisonNotice,setComparisonNotice]=useState(()=>sharedComparison.present?(sharedComparison.items?'sharedOpened':'invalidSharedComparison'):'')
  const [shareLink,setShareLink]=useState(null)
  const [showComparisonSummary,setShowComparisonSummary]=useState(false)
  const [notice,setNotice]=useState('')
@@ -24,6 +28,11 @@ export default function App(){
  const summary=useMemo(()=>formatLaunchComparison(shortlist,locale),[shortlist,locale])
  const compared=useMemo(()=>shortlist.map(sku=>launchCollection.find(pack=>pack.sku===sku)).filter(Boolean).map(pack=>localizedLaunchPack(pack,locale)),[shortlist,locale])
  useEffect(()=>{applyLocale(document,locale)},[locale])
+ useEffect(()=>{if(sharedComparison.items&&window.location.hash==='#compare-packs')document.getElementById('compare-packs')?.scrollIntoView()},[sharedComparison])
+ function toggleLite(){
+  setLite(!lite)
+  try{saveLiteMode(window.localStorage,!lite)}catch{/* current visit remains usable */}
+ }
  function chooseLanguage(value){
   if(!LAUNCH_LOCALES.includes(value))return
   setLocale(value)
@@ -65,7 +74,7 @@ export default function App(){
   try{await installPrompt.prompt()}catch{setNotice('installUnavailable')}
   finally{setInstallPrompt(null)}
  }
- return <div className="store">
+ return <div className={lite?'store store-lite':'store'}>
   <a href="#launch" className="launch-skip">{t('skip')}</a>
   <div className="announcement">
    <span>{t('marketplace')}</span>
@@ -88,7 +97,7 @@ export default function App(){
    </select>
    <p id="launch-language-scope">{t('languageScope')}</p>
    <p className="launch-language-status" aria-live="polite">{languageNotice&&t(languageNotice)}</p>
-   <nav className="launch-quick-nav" aria-label={t('quickNav')}><a href="#published">{t('published')}</a><a href="#launch">{t('launch')}</a><a href="#compare-packs">{t('compareTitle')}</a></nav>
+   <nav className="launch-quick-nav" aria-label={t('quickNav')}><button className="launch-lite-toggle" type="button" aria-pressed={lite} onClick={toggleLite}>{t('liteMode')}</button><a href="#published">{t('published')}</a><a href="#launch">{t('launch')}</a><a href="#compare-packs">{t('compareTitle')}</a></nav>
   </div>
   <main id="top">
    <section className="hero">
@@ -152,6 +161,7 @@ export default function App(){
         <button type="button" onClick={()=>setShowComparisonSummary(value=>!value)} aria-expanded={showComparisonSummary} aria-controls={showComparisonSummary?"comparison-summary":undefined}>{t(showComparisonSummary?'hideSummary':'showSummary')}</button>
         <button type="button" onClick={clearComparison}>{t('clearShortlist')}</button>
        </div>
+       <ComparisonShare key={shortlist.join(',')+'|'+locale} items={shortlist} locale={locale}/>
        {showComparisonSummary&&<label className="launch-summary-label" id="comparison-summary">{t('summaryLabel')}
         <textarea rows={8} readOnly value={summary} onFocus={event=>event.target.select()}/>
        </label>}</>:<p>{t('noneSelected')} <a href="#launch">{t('browseLaunch')}</a></p>}
