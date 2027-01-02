@@ -1,0 +1,25 @@
+name: Webstore rolled-back production immutable diagnostic (read only)
+on:
+  push:
+    branches: [review/store-hosted-gateway-readonly]
+    paths: ['scripts/inspect-store-rejected-production.mjs','scripts/inspect-store-rejected-production.test.mjs','.github/workflows/store-rejected-production-readonly-20270102.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'amaechiu-del/domislink-store'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test scripts/inspect-store-rejected-production.test.mjs
+      - name: Read rollback identity, safe configuration, rejected immutable gateway only
+        env:
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+        run: node scripts/inspect-store-rejected-production.mjs
