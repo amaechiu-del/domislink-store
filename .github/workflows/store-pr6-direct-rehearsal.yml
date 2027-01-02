@@ -1,0 +1,50 @@
+name: Webstore exact PR6 direct preview rehearsal
+on:
+  push:
+    branches: [review/store-hosted-gateway-readonly]
+    paths: ['.github/workflows/store-pr6-direct-rehearsal.yml','scripts/deploy-store-pr6-direct.mjs','scripts/deploy-store-pr6-direct.test.mjs']
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'amaechiu-del/domislink-store' && github.ref == 'refs/heads/review/store-hosted-gateway-readonly' && vars.STORE_PREVIEW_UPLOAD_ENABLED == 'true'
+    concurrency:
+      group: domislink-store-review-preview
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify only this reviewed CI wrapper changed
+        run: |
+          test "$(git rev-parse HEAD^1)" = 21471ae0229c2a548c56ce35360e8c2a7c810692
+          test "$(git rev-list --parents -n1 HEAD | wc -w)" = 2
+          test "$(git diff --name-only HEAD^1 HEAD)" = "$(printf '%s\n' .github/workflows/store-pr6-direct-rehearsal.yml scripts/deploy-store-pr6-direct.mjs scripts/deploy-store-pr6-direct.test.mjs)"
+      - uses: actions/checkout@v4
+        with:
+          ref: 4f6a56cbbccbccd8e00d87a94ff036ca538fb08e
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test exact skip evidence and release guard before credentials
+        run: node --test scripts/deploy-store-pr6-direct.test.mjs
+      - name: Rebuild exact authorized static source
+        working-directory: candidate
+        run: |
+          test "$(git rev-parse HEAD)" = 4f6a56cbbccbccd8e00d87a94ff036ca538fb08e
+          test -z "${VITE_STORE_OIDC_CLIENT_ID:-}"
+          test -z "${VITE_STORE_SANDBOX_CHECKOUT:-}"
+          npm ci --no-audit --no-fund
+          npm run build
+          npx --yes wrangler@4.170.0 --version
+      - name: Verify skipped branch evidence, upload preview only, check immutable release
+        env:
+          STORE_PREVIEW_UPLOAD_ENABLED: ${{ vars.STORE_PREVIEW_UPLOAD_ENABLED }}
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+        run: node scripts/deploy-store-pr6-direct.mjs candidate
