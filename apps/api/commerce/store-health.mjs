@@ -1,3 +1,4 @@
+import {accountClientQuery} from '../../../shared/store-account-gateway.mjs'
 export async function storeHealth(request, env) {
   const headers = { 'Cache-Control': 'no-store' }
   if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, Allow: 'GET' } })
@@ -70,4 +71,16 @@ export async function storePilotReadiness(request,env){
   }catch{/* no details in public response */}
  }
  return Response.json({status:ready?'ready':'unavailable',scope:'pilot_configuration_read_only',hosted_signin_verified:false,payment_verified:false,private_delivery_verified:false},{status:ready?200:503,headers})
+}
+
+
+// Configuration evidence only, not proof of live central registration or sign-in.
+export async function storeAccountClientReadiness(request,env){
+ const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}
+ if(request.method!=='GET')return new Response(null,{status:405,headers:{...headers,Allow:'GET'}})
+ let client
+ try{client=accountClientQuery(new URL(request.url))}catch{return new Response(null,{status:400,headers})}
+ if(!env.STORE_OIDC_CLIENT_ID||env.STORE_OIDC_CLIENT_ID!==client)return new Response(null,{status:503,headers})
+ const ready=await storeAccountReadiness(request,env)
+ return ready.status===200?Response.json({status:'ready',scope:'account_configuration',client_match:true,hosted_signin_verified:false},{headers}):new Response(null,{status:503,headers})
 }
