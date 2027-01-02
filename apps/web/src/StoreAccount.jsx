@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { beginStoreSignIn, finishStoreSignIn, storeRequest, prepareStoreSession, enrollStoreBuyer,carryStoreReferral,storeReferralKey } from './store-session'
 import './StoreAccount.css'
 import { normalizeCountry, validateCatalogPage, catalogQuoteCountry, validateOrderQuote } from './catalog-region.js'
+import {addCartLine,removeCartLine,cartLineKey,cartQuoteSource,getQuoteAttempt,CART_LIMIT} from './shopping-cart.js'
 
 const orderStates = {
   quoted: 'Quoted',
@@ -39,6 +40,7 @@ export default function StoreAccount({ clientId }) {
   const [displayLocale,setDisplayLocale]=useState('en')
   const [catalog, setCatalog] = useState(null)
   const [saved,setSaved]=useState(null)
+  const [cart,setCart]=useState([])
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
   const [purchases, setPurchases] = useState(null)
@@ -49,7 +51,7 @@ export default function StoreAccount({ clientId }) {
   const [orderId, setOrderId] = useState(() => sessionStorage.getItem('domislink-store-order') ?? '')
   const [checkoutUrl, setCheckoutUrl] = useState(null)
   const exchange = useRef(null)
-  const quoteAttempt = useRef(null)
+  const quoteAttempts = useRef(new Map())
 
   useEffect(() => {
     let active = true
@@ -114,17 +116,16 @@ export default function StoreAccount({ clientId }) {
     setCatalog(validateCatalogPage(data, code, after ? catalog : null))
   }
 
-  async function quote(sku,source=catalog,publicId=null) {
-    const selectedCountry = catalogQuoteCountry(source, country, sku)
+  async function quote(sku,source=catalog,publicId=null,selectedMarket=country) {
+    const selectedCountry = catalogQuoteCountry(source, selectedMarket, sku)
     const listing=source.items.find(item=>item.sku===sku)
     setOrder(null)
     setReceipt(null)
     setDelivery(null)
     setCheckoutUrl(null)
-    if (quoteAttempt.current?.sku !== sku || quoteAttempt.current.country !== selectedCountry || quoteAttempt.current.referral!==(resellers?referral:null)||quoteAttempt.current.publicId!==publicId) {
-      quoteAttempt.current = { sku, country: selectedCountry, referral:resellers?referral:null,publicId,id: crypto.randomUUID() }
-    }
-    const { id, country:quoteCountry, referral:agent } = quoteAttempt.current
+    const {key,id,country:quoteCountry,referral:agent}=getQuoteAttempt(quoteAttempts.current,{
+      sku,country:selectedCountry,referral:resellers?referral:null,publicId,
+    })
     setOrderId(id)
     sessionStorage.setItem('domislink-store-order', id)
     const data = await read('/v1/store/orders/' + id, {
@@ -136,8 +137,22 @@ export default function StoreAccount({ clientId }) {
     const result=validateOrderQuote(data,{id,sku,country:quoteCountry,listing})
     setOrder(result.order)
     if(result.priceChanged)setMessage('The price changed since you viewed this product. Review the new quote before continuing.')
-    quoteAttempt.current = null
+    quoteAttempts.current.delete(key)
     setHistory(null)
+    return result.order
+  }
+
+  function addToCart(sku,source=catalog){
+    const next=addCartLine(cart,source,country,sku,resellers?referral:null)
+    setCart(next)
+    setMessage('Added to cart. Availability and price will be confirmed when you request a quote.')
+  }
+
+  async function quoteCartItem(line){
+    const source=cartQuoteSource(line,resellers?referral:null)
+    if(country!==line.country_code){setCountry(line.country_code);setCatalog(null);setSaved(null)}
+    await quote(line.sku,source,null,line.country_code)
+    setCart(current=>removeCartLine(current,line))
   }
 
   function clearHandoff(){sessionStorage.removeItem(productHandoffKey);setHandoff(null);setSharedProduct(null)}
@@ -254,6 +269,7 @@ export default function StoreAccount({ clientId }) {
     setDelivery(null)
     setCatalog(null)
     setSaved(null)
+    setCart([])
     setPurchases(null)
     setHistory(null)
     setOrder(null)
@@ -263,7 +279,7 @@ export default function StoreAccount({ clientId }) {
     setCheckoutUrl(null)
     setMessage('')
     exchange.current = null
-    quoteAttempt.current = null
+    quoteAttempts.current.clear()
   }
 
   return (
@@ -275,7 +291,7 @@ export default function StoreAccount({ clientId }) {
       <h1>Store account</h1>
       <p role="status">{busy ? 'Working…' : message}</p>
       {token && resellers && <StoreReseller busy={busy} run={run} read={read} sandboxCheckout={sandboxCheckout} finance={finance} policyOwner={policyOwner} publicCatalog={publicCatalog}/>}
-      {token && resellers && referral && <p>Referral storefront: {referral} <button type="button" disabled={busy} onClick={()=>{sessionStorage.removeItem(storeReferralKey);setReferral(null);setSharedProduct(null);quoteAttempt.current=null}}>Remove referral</button></p>}
+      {token && resellers && referral && <p>Referral storefront: {referral} <button type="button" disabled={busy} onClick={()=>{sessionStorage.removeItem(storeReferralKey);setReferral(null);setSharedProduct(null)}}>Remove referral</button></p>}
       {enrollmentToken && <section><h2>Join Webstore</h2><p>Connect your verified DomisLink account as a buyer. This does not create a merchant account or authorize payments.</p><button type="button" disabled={busy} onClick={()=>run(joinStore)}>Join Store</button><button type="button" disabled={busy} onClick={signOut}>Cancel</button></section>}
       {!token && !enrollmentToken && <button type="button" disabled={busy} onClick={() => run(() => beginStoreSignIn(clientId))}>Sign in with DomisLink</button>}
       {handoff&&<section><h2>Shared product</h2><p>Sign in to check current merchant approval, storefront eligibility, price and approved delivery file. No payment is made.</p>
@@ -299,7 +315,7 @@ export default function StoreAccount({ clientId }) {
                 <li key={item.sku}><span>{item.title ?? item.sku} · {money(item)}</span>
                   <span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>
                   {item.description && <p>{item.description}</p>}
-                  {isServiceCandidate(item.sku)?<p>App access pending target-service verification. No checkout.</p>:<button disabled={busy} onClick={() => run(() => quote(item.sku))}>Get quote</button>}
+                  {isServiceCandidate(item.sku)?<p>App access pending target-service verification. No checkout.</p>:<><button type="button" disabled={busy} onClick={() => run(() => quote(item.sku))}>Get quote</button><button type="button" disabled={busy} onClick={()=>run(()=>addToCart(item.sku))}>Add to cart</button></>}
                   <button disabled={busy} onClick={()=>run(()=>changeSaved(item.sku,'PUT'))}>Save product</button>
                 </li>
               ))}</ul>
@@ -311,11 +327,22 @@ export default function StoreAccount({ clientId }) {
             <button disabled={busy} onClick={()=>run(()=>loadSaved())}>Load saved products</button>
             {saved && <ul>{saved.items.map(item=><li key={item.sku}>
               <span>{item.available===1?(item.title??item.sku)+' · '+money(item):item.sku+' · Currently unavailable'}</span>
-              {item.available===1 && <><span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>{item.description && <p>{item.description}</p>}{isServiceCandidate(item.sku)?<p>App access pending target-service verification. No checkout.</p>:<button disabled={busy} onClick={()=>run(()=>quote(item.sku,saved))}>Get quote</button>}</>}
+              {item.available===1 && <><span>{storeCategories[item.category] ?? storeCategories.uncategorized}</span>{item.description && <p>{item.description}</p>}{isServiceCandidate(item.sku)?<p>App access pending target-service verification. No checkout.</p>:<><button type="button" disabled={busy} onClick={()=>run(()=>quote(item.sku,saved))}>Get quote</button><button type="button" disabled={busy} onClick={()=>run(()=>addToCart(item.sku,saved))}>Add to cart</button></>}</>}
               <button disabled={busy} onClick={()=>run(()=>changeSaved(item.sku,'DELETE'))}>Remove</button>
             </li>)}</ul>}
             {saved && !saved.items.length && <p>No products saved in this country.</p>}
             {saved?.next_cursor && <button disabled={busy} onClick={()=>run(()=>loadSaved(saved.next_cursor))}>More saved products</button>}
+          </section>
+          <section aria-labelledby="store-cart-title">
+            <h2 id="store-cart-title">Shopping cart ({cart.length}/{CART_LIMIT})</h2>
+            <p>Keep items from different markets in this session. Displayed prices are snapshots only; request a fresh quote for each item. Payments are never started from the cart.</p>
+            {cart.length? <ul>{cart.map(line=><li key={cartLineKey(line)}>
+              <span>{line.title} · {money(line)} · {line.country_code}{line.referral?' · Referral: '+line.referral:''}</span>
+              {line.referral!==(resellers?referral:null)&&<p>Referral changed. Remove this item and add it again.</p>}
+              <button type="button" disabled={busy||line.referral!==(resellers?referral:null)} onClick={()=>run(()=>quoteCartItem(line))}>Review &amp; quote</button>
+              <button type="button" disabled={busy} onClick={()=>setCart(current=>removeCartLine(current,line))}>Remove from cart</button>
+            </li>)}</ul>:<p>Your cart is empty. Add products from the catalogue or saved products.</p>}
+            {cart.length>0&&<button type="button" disabled={busy} onClick={()=>setCart([])}>Clear cart</button>}
           </section>
           <section>
             <h2>Orders</h2>

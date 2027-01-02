@@ -1,7 +1,7 @@
 // Scope every Pay lookup to a verified purchase owned by the current buyer.
 export async function reconcileBuyerPurchase(db, pay, { tenantId, buyerSubject, orderId }) {
   const purchase = await db.prepare(`
-    SELECT purchase.intent_id, purchase.amount_minor, purchase.currency
+    SELECT purchase.intent_id, purchase.sku, purchase.amount_minor, purchase.currency
     FROM store_verified_purchases AS purchase
     JOIN central_pay_orders AS orders USING (tenant_id, order_id)
     WHERE purchase.refunded_at IS NULL AND purchase.tenant_id = ? AND purchase.order_id = ? AND orders.buyer_subject = ?
@@ -19,37 +19,43 @@ export async function reconcileBuyerPurchase(db, pay, { tenantId, buyerSubject, 
       db.prepare(`
         UPDATE store_verified_purchases SET refunded_at = CURRENT_TIMESTAMP
         WHERE tenant_id = ? AND order_id = ? AND intent_id = ? AND refunded_at IS NULL
-          AND amount_minor = ? AND currency = ?
+          AND sku = ? AND amount_minor = ? AND currency = ?
           AND EXISTS (
             SELECT 1 FROM central_pay_orders WHERE tenant_id = ? AND order_id = ?
-              AND buyer_subject = ? AND central_intent_id = ? AND amount_minor = ? AND currency = ?
+              AND buyer_subject = ? AND central_intent_id = ? AND sku = ? AND amount_minor = ? AND currency = ?
           )
       `).bind(
-        tenantId, orderId, purchase.intent_id, purchase.amount_minor, purchase.currency,
-        tenantId, orderId, buyerSubject, purchase.intent_id, purchase.amount_minor, purchase.currency,
+        tenantId, orderId, purchase.intent_id, purchase.sku, purchase.amount_minor, purchase.currency,
+        tenantId, orderId, buyerSubject, purchase.intent_id, purchase.sku, purchase.amount_minor, purchase.currency,
       ),
       db.prepare(`
         UPDATE store_purchase_entitlements SET revoked_at = CURRENT_TIMESTAMP
         WHERE tenant_id = ? AND order_id = ? AND buyer_subject = ? AND revoked_at IS NULL
           AND EXISTS (
-            SELECT 1 FROM store_verified_purchases WHERE tenant_id = ? AND order_id = ?
-              AND intent_id = ? AND refunded_at IS NOT NULL
+            SELECT 1 FROM store_verified_purchases AS purchase
+            JOIN central_pay_orders AS orders USING (tenant_id, order_id)
+            WHERE purchase.tenant_id = ? AND purchase.order_id = ?
+              AND purchase.intent_id = ? AND purchase.sku = ? AND purchase.amount_minor = ?
+              AND purchase.currency = ? AND purchase.refunded_at IS NOT NULL
+              AND orders.buyer_subject = ? AND orders.central_intent_id = purchase.intent_id
+              AND orders.sku = purchase.sku AND orders.amount_minor = purchase.amount_minor
+              AND orders.currency = purchase.currency
           )
-      `).bind(tenantId, orderId, buyerSubject, tenantId, orderId, purchase.intent_id),
+      `).bind(tenantId, orderId, buyerSubject, tenantId, orderId, purchase.intent_id,
+        purchase.sku, purchase.amount_minor, purchase.currency, buyerSubject),
     ])
     return null
   }
   if (payment.status !== 'succeeded') throw new Error('payment_not_verified')
 
   const order = await db.prepare(`
-    SELECT order_id FROM central_pay_orders
-    WHERE tenant_id = ? AND order_id = ? AND buyer_subject = ? AND central_intent_id = ?
-      AND amount_minor = ? AND currency = ? AND NOT EXISTS (
-        SELECT 1 FROM store_verified_purchases AS purchase
-        WHERE purchase.tenant_id = central_pay_orders.tenant_id
-          AND purchase.order_id = central_pay_orders.order_id AND purchase.refunded_at IS NOT NULL
-      )
-  `).bind(tenantId, orderId, buyerSubject, purchase.intent_id, purchase.amount_minor, purchase.currency).first()
+    SELECT orders.order_id FROM central_pay_orders AS orders
+    JOIN store_verified_purchases AS purchase USING (tenant_id, order_id)
+    WHERE orders.tenant_id = ? AND orders.order_id = ? AND orders.buyer_subject = ?
+      AND purchase.intent_id = ? AND purchase.sku = ? AND purchase.amount_minor = ? AND purchase.currency = ?
+      AND purchase.refunded_at IS NULL AND purchase.intent_id = orders.central_intent_id
+      AND purchase.sku = orders.sku AND purchase.amount_minor = orders.amount_minor AND purchase.currency = orders.currency
+  `).bind(tenantId, orderId, buyerSubject, purchase.intent_id, purchase.sku, purchase.amount_minor, purchase.currency).first()
   if (!order) throw new Error('payment_not_verified')
 
   return {
