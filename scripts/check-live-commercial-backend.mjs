@@ -14,9 +14,10 @@ const canonical='https://webstore.domislink.com'
 const release='c9aeb12aa62b92c5350575982a710f999c0fa4c9'
 const branch='review/webstore-commercial-backend-discovery'
 const repository='amaechiu-del/domislink-store'
-const status=v=>typeof v==='string'&&/^(?:http_[1-5][0-9]{2}|unavailable|not_checked|exact|review_required|identity_matched|project_matched|store_bindings_observed|named_and_gateway_bound_candidates|public_domains_disabled|public_domain_enabled|unverified)$/.test(v)?v:'unavailable'
+const status=v=>typeof v==='string'&&/^(?:http_[1-5][0-9]{2}|unavailable|not_checked|exact|review_required|identity_matched|project_matched|store_bindings_observed|named_and_gateway_bound_candidates|all_visible_worker_bindings|public_domains_disabled|public_domain_enabled|unverified)$/.test(v)?v:'unavailable'
 const bool=v=>typeof v==='boolean'?v:null
 const count=v=>Number.isSafeInteger(v)&&v>=0?v:null
+const inventory=v=>({status:v?.status==='read'?'read':status(v?.status),first_page_count:count(v?.first_page_count),store_name_count:count(v?.store_name_count),scope_complete:false})
 const gate=v=>v==='true'?'enabled':v==='false'?'disabled':v===undefined?'absent':'unknown'
 const mode=v=>['preview','production'].includes(v)?v:v===undefined?'absent':'unknown'
 const domainStatus=v=>['active','pending','initializing','deactivated','blocked','error','verifying'].includes(v)?v:'unknown'
@@ -57,6 +58,9 @@ export function sanitizeDiscovery(report){
    worker_scan:status(a.worker_scan),
    worker_count:count(a.worker_count),
    uninspected_worker_count:count(a.uninspected_worker_count),
+   non_store_binding_count:count(a.non_store_binding_count),
+   unverified_binding_count:count(a.unverified_binding_count),
+   d1_inventory:inventory(a.d1_inventory),r2_inventory:inventory(a.r2_inventory),
    unresolved_gateway_service_count:count(a.unresolved_gateway_services?.length),
    candidates:a.candidates.map(c=>({
     configuration:status(c.configuration),tenant_configured:typeof c.tenant==='string'&&!!c.tenant,
@@ -87,7 +91,7 @@ export async function checkLive({pagesToken,workersToken,migrations},fetcher=fet
  ])
  let discovery={status:'existing_scoped_token_not_configured'}
  if(workersToken){
-  try{discovery={status:'read',...sanitizeDiscovery(await discoverStoreBackend({token:workersToken,migrations,includeLedger:true},fetcher))}}
+  try{discovery={status:'read',...sanitizeDiscovery(await discoverStoreBackend({token:workersToken,migrations,includeLedger:true,inspectAllBindings:true},fetcher))}}
   catch(e){discovery={status:Number.isInteger(e?.status)?status('http_'+e.status):'unavailable'}}
  }
  let public_gateway={state:'pending',checks:[]},root_http=null
@@ -96,7 +100,7 @@ export async function checkLive({pagesToken,workersToken,migrations},fetcher=fet
  return {read_only:true,production_project:p,domain,rollback,primary_pages_credential_scope:{workers,d1,r2},scoped_backend_discovery:discovery,public:{root_http,gateway:public_gateway},backup_verified:false,release_accepted:false,mutations:0}
 }
 async function main(){
- if(process.env.GITHUB_REPOSITORY!==repository||process.env.GITHUB_REF!=='refs/heads/'+branch||process.env.GITHUB_EVENT_NAME!=='push'||process.env.GITHUB_RUN_ATTEMPT!=='1'||process.env.EVENT_BEFORE!=='52ef7f087fabd0db9f78882943849131d126e201')throw Error('Read-only workflow guard')
+ if(process.env.GITHUB_REPOSITORY!==repository||process.env.GITHUB_REF!=='refs/heads/'+branch||process.env.GITHUB_EVENT_NAME!=='push'||process.env.GITHUB_RUN_ATTEMPT!=='1'||process.env.EVENT_BEFORE!=='f3fdc42b609cac02e4da42786eac138df1b6ed52')throw Error('Read-only workflow guard')
  const migrations=(await readdir(new URL('../apps/api/migrations/',import.meta.url))).filter(x=>x.endsWith('.sql'))
  const result=await checkLive({pagesToken:process.env.STORE_PAGES_PREVIEW_TOKEN,workersToken:process.env.STORE_WORKERS_READ_TOKEN,migrations})
  console.log('LIVE_BACKEND_EVIDENCE '+JSON.stringify(result))

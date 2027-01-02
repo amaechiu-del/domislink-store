@@ -100,3 +100,36 @@ test('account pagination is complete and duplicate account identities are reject
  assert.deepEqual(seen,[1,2])
  await assert.rejects(discoverStoreBackend({token:'fixture-token',migrations},async()=>ok([{id:A},{id:A}])),/Invalid account inventory/)
 })
+test('all-binding scan checks differently named Workers, reports unknown settings and safe storage metadata without selecting resources',async()=>{
+ const seen=[]
+ const f=async(url,options)=>{
+  const u=new URL(url),p=u.pathname
+  seen.push(p)
+  assert.equal(options.method,'GET')
+  if(p.endsWith('/accounts'))return ok([{id:A}])
+  if(p.endsWith('/pages/projects/domislink-store'))return new Response('',{status:403})
+  if(p.endsWith('/workers/scripts'))return ok([{id:'gateway'},{id:'other'},{id:'unknown'}])
+  if(p.endsWith('/gateway/settings'))return ok({bindings})
+  if(p.endsWith('/other/settings'))return ok({bindings:[{name:'OTHER',type:'plain_text',text:'private'}]})
+  if(p.endsWith('/unknown/settings'))return new Response('',{status:403})
+  if(p.endsWith('/d1/database/'+DB))return ok({uuid:DB,name:'fixture-db'})
+  if(p.endsWith('/domains/managed'))return ok({enabled:false})
+  if(p.endsWith('/domains/custom'))return ok({domains:[]})
+  if(p.endsWith('/d1/database'))return ok([{name:'domislink-store-db'},{name:'other-db'}])
+  if(p.endsWith('/r2/buckets'))return ok({buckets:[{name:'store-assets'}]})
+  assert.fail('Unexpected request')
+ }
+ const r=await discoverStoreBackend({token:'fixture-token',migrations,inspectAllBindings:true},f)
+ const a=r.accounts[0]
+ assert.equal(a.worker_scan,'all_visible_worker_bindings')
+ assert.equal(a.uninspected_worker_count,0)
+ assert.equal(a.non_store_binding_count,1)
+ assert.equal(a.unverified_binding_count,1)
+ assert.equal(a.candidates.length,1);assert.equal(a.candidates[0].worker,'gateway')
+ assert.equal(a.candidates[0].configuration,'store_bindings_observed')
+ assert.equal(a.d1_inventory.store_name_count,1)
+ assert.equal(a.d1_inventory.scope_complete,false)
+ assert.equal(a.r2_inventory.store_name_count,1)
+ assert.equal(r.activation_authorized,false)
+ assert.doesNotMatch(JSON.stringify(r),/must-not-appear|other-db|store-assets/)
+})

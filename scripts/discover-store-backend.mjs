@@ -60,6 +60,8 @@ async function inspectWorker(read,root,worker,migrations,includeLedger){
   b=Object.fromEntries(bindings.map(x=>[x.name,x]))
  }catch(e){evidence.configuration=status(e);return evidence}
  const db=b.STORE_DB, r2=b.STORE_DOWNLOADS, tenant=b.STORE_TENANT_ID
+ // Exact Store binding names are a candidate signature, not proof of ownership.
+ evidence.store_binding_signature=Boolean(db||r2||tenant)
  if(db?.type!=='d1'||!databaseId.test(db.id??'')||r2?.type!=='r2_bucket'||!name.test(r2.bucket_name??'')||
     tenant?.type!=='plain_text'||!validText(tenant.text))return evidence
  evidence.configuration='store_bindings_observed';evidence.tenant=tenant.text
@@ -98,7 +100,7 @@ async function inspectWorker(read,root,worker,migrations,includeLedger){
  }
  return evidence
 }
-export async function discoverStoreBackend({token,migrations,includeLedger=false},fetcher=fetch){
+export async function discoverStoreBackend({token,migrations,includeLedger=false,inspectAllBindings=false},fetcher=fetch){
  if(!Array.isArray(migrations)||!migrations.length||migrations.some(x=>typeof x!=='string'||!/^\d{4}_[a-z0-9_]+\.sql$/.test(x))||new Set(migrations).size!==migrations.length)throw Error('Expected exact local migration filenames')
  const read=client(token,fetcher)
  const accounts=await list(read,'/accounts')
@@ -122,8 +124,33 @@ export async function discoverStoreBackend({token,migrations,includeLedger=false
    entry.worker_count=workers.length
    entry.uninspected_worker_count=workers.length-candidates.length
    entry.unresolved_gateway_services=bound.filter(w=>!workers.some(x=>x.id===w))
-   for(const worker of candidates)entry.candidates.push(await inspectWorker(read,root,worker,migrations,includeLedger))
+   if(inspectAllBindings){
+    // Read each visible Worker's settings, including non-Store names. No source,
+    // unrelated secret values, database rows or object contents are requested.
+    entry.worker_scan='all_visible_worker_bindings'
+    entry.uninspected_worker_count=0
+    entry.non_store_binding_count=0
+    entry.unverified_binding_count=0
+    for(const worker of workers.map(w=>w.id)){
+     const evidence=await inspectWorker(read,root,worker,migrations,includeLedger)
+     if(candidates.includes(worker)||evidence.store_binding_signature===true)entry.candidates.push(evidence)
+     if(evidence.store_binding_signature===false)entry.non_store_binding_count++
+     if(evidence.store_binding_signature===undefined)entry.unverified_binding_count++
+    }
+   }else for(const worker of candidates)entry.candidates.push(await inspectWorker(read,root,worker,migrations,includeLedger))
   }catch(e){entry.worker_scan=status(e)}
+  if(inspectAllBindings){
+   // Metadata only. A first-page inventory does not establish complete scope
+   // or authorize operating an unbound database or bucket.
+   for(const [key,path] of [['d1_inventory',root+'/d1/database?page=1&per_page=50'],['r2_inventory',root+'/r2/buckets?per_page=50']]){
+    try{
+     const result=(await read(path)).result
+     const rows=key==='r2_inventory'?result?.buckets:result
+     if(!Array.isArray(rows))throw Error('Invalid storage inventory')
+     entry[key]={status:'read',first_page_count:rows.length,store_name_count:rows.filter(x=>typeof x.name==='string'&&storeName.test(x.name)).length,scope_complete:false}
+    }catch(e){entry[key]={status:status(e)}}
+   }
+  }
   report.accounts.push(entry)
  }
  return report
