@@ -1,7 +1,7 @@
 name: Webstore review validation
 on:
   push:
-    branches: [review/ca-com0001-0030-store]
+    branches: [review/ca-com0001-0030-store, review/webstore-agent-membership-20270102]
   pull_request:
     branches: [main]
   workflow_dispatch:
