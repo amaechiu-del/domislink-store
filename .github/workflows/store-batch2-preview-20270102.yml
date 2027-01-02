@@ -1,0 +1,52 @@
+name: Webstore exact batch 2 hosted preview
+on:
+  push:
+    branches: [review/store-hosted-gateway-readonly]
+    paths: ['.github/workflows/store-batch2-preview-20270102.yml','scripts/deploy-store-batch2-preview.mjs','scripts/deploy-store-batch2-preview.test.mjs']
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'amaechiu-del/domislink-store' && github.ref == 'refs/heads/review/store-hosted-gateway-readonly' && vars.STORE_PREVIEW_UPLOAD_ENABLED == 'true' && github.run_attempt == 1 && github.event.before == '176c377c33d1afeaeaf4ba540fa3ba2d4445b812'
+    concurrency:
+      group: domislink-store-review-preview
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify only this reviewed CI wrapper changed
+        run: |
+          test "$(git rev-parse HEAD^1)" = 176c377c33d1afeaeaf4ba540fa3ba2d4445b812
+          test "$(git rev-list --parents -n1 HEAD | wc -w)" = 2
+          test "$(git diff --name-only HEAD^1 HEAD)" = "$(printf '%s\n' .github/workflows/store-batch2-preview-20270102.yml scripts/deploy-store-batch2-preview.mjs scripts/deploy-store-batch2-preview.test.mjs)"
+      - uses: actions/checkout@v4
+        with:
+          ref: 6d9e7455eb0eda0c7ec673acc512f2b7934d1334
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test exact skip evidence and release guard before credentials
+        run: node --test scripts/deploy-store-batch2-preview.test.mjs
+      - name: Rebuild exact authorized static source
+        working-directory: candidate
+        run: |
+          test "$(git rev-parse HEAD)" = 6d9e7455eb0eda0c7ec673acc512f2b7934d1334
+          test -z "${VITE_STORE_OIDC_CLIENT_ID:-}"
+          test -z "${VITE_STORE_SANDBOX_CHECKOUT:-}"
+          npm ci --no-audit --no-fund
+          npm run build
+          npx --yes wrangler@4.170.0 --version
+      - name: Verify skipped branch evidence, upload preview only, check immutable release
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+          GH_READ_TOKEN: ${{ github.token }}
+          STORE_PREVIEW_UPLOAD_ENABLED: ${{ vars.STORE_PREVIEW_UPLOAD_ENABLED }}
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+        run: node scripts/deploy-store-batch2-preview.mjs candidate
