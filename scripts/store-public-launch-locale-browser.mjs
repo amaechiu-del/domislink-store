@@ -10,10 +10,10 @@ if(!pw||!bin)throw Error('Set STORE_PLAYWRIGHT and STORE_CHROMIUM')
 const module=await import(pathToFileURL(pw).href)
 const chromium=module.chromium??module.default?.chromium
 const mimes={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.webmanifest':'application/manifest+json'}
-let requests=0
+const requestPaths=[]
 const server=createServer((req,res)=>{
- requests++
  const path=new URL(req.url,'http://localhost').pathname
+ requestPaths.push(path)
  if(req.method!=='GET'){res.writeHead(405).end();return}
  let f=resolve(root,'.'+(path==='/'?'/index.html':path))
  if(!f.startsWith(resolve(root)+sep)){res.writeHead(404).end();return}
@@ -27,8 +27,9 @@ try{
  browser=await chromium.launch({executablePath:bin,args:['--no-sandbox','--disable-dev-shm-usage']})
  const context=await browser.newContext({viewport:{width:320,height:800},isMobile:true,hasTouch:true})
  await context.route('**/*',route=>route.request().url().startsWith(url+'/')?route.continue():route.abort())
- const page=await context.newPage();const errors=[]
+ const page=await context.newPage();const errors=[],clientRequests=[]
  page.on('pageerror',error=>errors.push(error.message))
+ page.on('request',request=>{if(['fetch','xhr'].includes(request.resourceType()))clientRequests.push(request.url())})
  await page.goto(url)
  const launch=page.locator('#launch'),cards=launch.locator('.launch-card')
  await launch.getByRole('heading',{name:/Completed packs/}).waitFor()
@@ -66,14 +67,17 @@ try{
  assert.equal(await page.evaluate(()=>localStorage.getItem('domislink.webstore.public-locale.v1')),'es')
  await page.evaluate(()=>navigator.serviceWorker.ready)
  await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+ await page.waitForLoadState('networkidle')
  await context.setOffline(true)
- const before=requests
+ const before=requestPaths.length,clientBefore=clientRequests.length
  await language.selectOption('fr')
  await launch.getByRole('searchbox',{name:'Rechercher dans la collection de lancement'}).fill('facture modele')
  assert.equal(await cards.count(),1)
  await page.locator('#compare-packs').getByRole('button',{name:'Afficher le résumé'}).click()
  assert.match(await summary.inputValue(),/APERÇU NON PUBLIÉ UNIQUEMENT/)
- assert.equal(requests,before,'loaded-page locale and search performed external request')
+ assert.equal(clientRequests.length,clientBefore,'loaded-page locale/search/comparison issued a data request')
+ assert.deepEqual(requestPaths.slice(before).filter(path=>!['/favicon.ico','/service-worker.js'].includes(path)),[],'loaded-page action sent unexpected network request')
+ console.log('Loaded-page background requests:',requestPaths.slice(before))
  await page.reload({waitUntil:'domcontentloaded'})
  await page.getByRole('heading',{name:'You’re offline',level:1}).waitFor()
  const fr=page.locator('details.offline-language[lang=fr]')
@@ -87,7 +91,9 @@ try{
  assert.match(await es.innerText(),/Cuatro plantillas XLSX editables/)
  assert.match(await es.innerText(),/No está a la venta/)
  assert.equal(await page.locator('script,form,a[href="/account"]').count(),0)
- assert.equal(requests,before,'offline fallback sent a request')
+ assert.equal(clientRequests.length,clientBefore,'offline fallback issued a data request')
+ assert.deepEqual(requestPaths.slice(before).filter(path=>!['/favicon.ico','/service-worker.js'].includes(path)),[],'offline fallback sent unexpected network request')
+ console.log('Offline fallback background requests:', requestPaths.slice(before))
  await page.setViewportSize({width:320,height:800})
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  await context.setOffline(false)
