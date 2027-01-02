@@ -46,3 +46,42 @@ https://developers.cloudflare.com/api/workers/domains/methods/list/
 https://developers.cloudflare.com/workers/configuration/multipart-upload-metadata/
 https://developers.cloudflare.com/api/r2/buckets/domains/managed/
 https://developers.cloudflare.com/api/r2/buckets/domains/custom/methods/list/
+
+## Discover the existing backend across authorized accounts
+
+When the exact Worker or D1/R2 bindings are not yet known, use the new
+owner-local discovery command before generating any staging config. Run from
+the repo root with an **existing** scoped token provided privately in the
+environment as `STORE_WORKERS_READ_TOKEN` (account listing plus Pages, Workers,
+D1 and R2 metadata read access where permitted). Never paste tokens into chat,
+commit a token or discovery report, or print them in public Actions logs.
+
+    npm run discover:store-backend -- ../store-backend-private.json
+
+The report is created exclusively, with private file permissions, outside
+the source tree. It enumerates all accounts visible to the token, checks
+the existing Pages project, records production/preview gateway state, and
+examines Store-named and gateway-bound Worker candidates. It checks exact
+Store DB and downloads binding types, configured tenant, D1 identity, and
+both R2 managed and custom public domain settings. It records access failures
+and uninspected Worker counts; missing access or a naming mismatch is NOT
+evidence that no backend exists. No resource is created or selected automatically.
+
+After confirming scope permits an existing D1 migration-ledger SELECT:
+
+    npm run discover:store-backend -- ../store-backend-with-ledger-private.json --ledger
+
+The optional ledger query is fixed to `SELECT name FROM d1_migrations ORDER BY id`
+on the exact observed D1 binding; it does not read customer or product rows.
+Cloudflare's query API uses POST for this SQL read. A denied, missing,
+unexpected or differently ordered ledger remains unverified. A successful
+report still does not establish backups, tenant isolation, same-environment
+service bindings, deployed source compatibility, hosted SSO, payments,
+commercial rights, or delivery. Use the existing isolated pilot preflight
+and backups before any mutation; have the owner resolve multiple candidates.
+No account, D1 or R2 data, private product files, or credentials belong in this
+public repo or CI artifact.
+
+API contracts: Cloudflare Accounts list, legacy Worker Scripts list and
+Script and Version Settings (same endpoint used by the existing verifier),
+D1 database GET and query, R2 managed/custom domains, Pages project GET.
