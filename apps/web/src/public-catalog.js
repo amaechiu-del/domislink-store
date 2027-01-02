@@ -5,16 +5,31 @@ export function parseStorefrontQuery(query){
  if(values.length!==1||!validCatalogAgent(values[0]))return {agent:null,invalid:true}
  return {agent:values[0],invalid:false}
 }
+// Page provenance is deliberately kept in memory, not sent to the backend or stored offline.
+const pageScope=new WeakMap()
+function scopeKey(country,agent,filters){
+ return catalogQueryString({country,agent,category:filters.category??'',currency:filters.currency??'',q:(filters.q??'').trim()})
+}
+function checkPagination(country,agent,filters,prior){
+ const key=scopeKey(country,agent,filters)
+ if(prior&&(pageScope.get(prior)!==key||prior.country_code!==country||(prior.agent_slug??null)!==agent||!prior.next_cursor||prior.next_cursor!==filters.after))throw new Error('Reload the catalog before browsing more products.')
+ if(!prior&&filters.after)throw new Error('Reload the catalog before browsing more products.')
+ return key
+}
 export function validatePublicCatalog(page,country,prior=null,agent=null,filters={}){
  const after=filters.after??prior?.next_cursor??''
- if(prior&&(prior.country_code!==country||(prior.agent_slug??null)!==agent||prior.next_cursor===null||prior.next_cursor!==after))throw new Error('Reload the catalog before browsing more products.')
+ const key=checkPagination(country,agent,{...filters,after},prior)
  const current=validateCatalogPublicPage(page,{country,agent,category:filters.category??'',currency:filters.currency??'',after})
  const items=[...(prior?.items??[]),...current.items]
  if(new Set(items.map(item=>item.public_id)).size!==items.length)throw new Error('Invalid catalog page.')
- return {...current,items}
+ const result={...current,items}
+ pageScope.set(result,key)
+ return result
 }
 export async function fetchPublicCatalog(params,prior=null,fetcher=fetch){
  const scope=parseCatalogQuery(new URLSearchParams(params))
+ // Reject mismatched cursor/filter chains before any request is made.
+ checkPagination(scope.country,scope.agent,scope,prior)
  const unavailable='Published catalog is not available yet. Try again later or browse the unpublished launch collection.'
  let response
  try{
