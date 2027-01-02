@@ -1,0 +1,29 @@
+name: Read-only Webstore backend binding inventory
+on:
+  push:
+    branches: ['review/store-hosted-gateway-readonly']
+    paths: ['.github/workflows/store-backend-bindings-readonly-20270102.yml']
+permissions:
+  contents: read
+concurrency:
+  group: store-backend-bindings-inventory
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.repository == 'amaechiu-del/domislink-store' && github.run_attempt == 1 && github.event.before == '639f357b4bdd467e98b48fc94313402d2e341155'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test scripts/inspect-store-backend-bindings.test.mjs
+      - name: Inspect metadata only
+        run: node scripts/inspect-store-backend-bindings.mjs
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+          CLOUDFLARE_ACCOUNT_ID: 03713ca2567633c4ab85e5ab8ef47cde
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
