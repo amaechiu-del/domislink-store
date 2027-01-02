@@ -29,7 +29,7 @@ test('exact route, disabled default, missing binding, environment isolation, dup
  assert.equal(gatewayOriginAllowed(new URL('https://01234567.domislink-store.pages.dev/'+path),'preview'),true)
  assert.equal(gatewayOriginAllowed(new URL('https://domislink-store.pages.dev/'+path),'preview'),false)
  assert.equal(gatewayOriginAllowed(new URL('https://webstore.domislink.com.evil.example/'+path),'production'),false)
- assert.deepEqual(gatewayRoutes,{version:1,include:[path],exclude:[]})
+ assert.deepEqual(gatewayRoutes,{version:1,include:[path,'/v1/store/account-readiness','/v1/store/session','/v1/store/enrollment'],exclude:[]})
 })
 test('gateway dispatches only fixed anonymous binding GET and strips unprojected response fields',async()=>{
  let request

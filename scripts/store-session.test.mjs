@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {beginStoreSignIn, finishStoreSignIn, verifyStoreSession, storeRequest} from '../apps/web/src/store-session.js'
+import {beginStoreSignIn, finishStoreSignIn, verifyStoreSession, storeRequest,verifyAccountReadiness} from '../apps/web/src/store-session.js'
 
 function setup(t) {
   const old = {window:globalThis.window, sessionStorage:globalThis.sessionStorage, fetch:globalThis.fetch}
   const storage = new Map()
   const browser = { location:{origin:'https://store.example',href:'https://store.example/account',assign(url){this.href=url.href}},history:{replaceState(_a,_b,path){browser.location.href='https://store.example'+path}} }
   globalThis.window = browser
+  globalThis.fetch=async(url,options)=>{
+    if(new URL(url).pathname!=='/v1/store/account-readiness')throw Error('unexpected fetch')
+    assert.equal(options.credentials,'omit')
+    return Response.json({status:'ready',scope:'account_configuration',client_match:true,hosted_signin_verified:false})
+  }
   Object.defineProperty(globalThis,'sessionStorage',{configurable:true,writable:true,value:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)??null,removeItem:k=>storage.delete(k)}})
   t.after(()=>{globalThis.window=old.window;globalThis.sessionStorage=old.sessionStorage;globalThis.fetch=old.fetch})
   return {browser,storage}
@@ -40,7 +45,8 @@ test('PKCE callback is consumed once and bound to client and exact redirect', as
 })
 test('callback rejects wrong client, wrong issuer and blank code before token exchange', async t => {
   const {browser}=setup(t)
-  globalThis.fetch=async()=>{throw new Error('unexpected outbound exchange')}
+  const readiness=globalThis.fetch
+  globalThis.fetch=async(url,options)=>{if(new URL(url).pathname==='/v1/store/account-readiness')return readiness(url,options);throw new Error('unexpected outbound exchange')}
   for(const [code,client,issuer] of [['code','other',''],['code','store-client','&iss=https://evil.example'],['','store-client','']]) {
     await beginStoreSignIn('store-client')
     const state=new URL(browser.location.href).searchParams.get('state')
@@ -110,4 +116,26 @@ test('shared product keeps exact public selection across SSO callback and clears
  assert.equal(storage.has(storeReferralKey),false)
  assert.equal(carryProductHandoff(new URLSearchParams('product='+id+'&country=NG&agent=a&agent=b'),sessionStorage),null)
  assert.equal(storage.has(productHandoffKey),false)
+})
+
+
+test('browser sign-in does not begin when account service is missing or client configuration cannot be verified',async t=>{
+ const {browser,storage}=setup(t)
+ for(const fake of [
+  ()=>new Response('<html>static fallback</html>',{headers:{'Content-Type':'text/html'}}),
+  ()=>Response.json({error:'store_account_unavailable'},{status:503}),
+  ()=>Response.json({status:'ready',scope:'account_configuration',client_match:false,hosted_signin_verified:false}),
+  ()=>Response.json({status:'ready',scope:'account_configuration',client_match:true,hosted_signin_verified:true}),
+ ]){
+  globalThis.fetch=async(url,options)=>{
+   assert.equal(new URL(url).origin,'https://store.example')
+   assert.equal(new URL(url).searchParams.get('client_id'),'store-client')
+   assert.equal(options.credentials,'omit')
+   return fake()
+  }
+  await assert.rejects(beginStoreSignIn('store-client'),/not connected/)
+  assert.equal(browser.location.href,'https://store.example/account')
+  assert.equal(storage.size,0)
+ }
+ await assert.rejects(verifyAccountReadiness('invalid client'),/not connected/)
 })

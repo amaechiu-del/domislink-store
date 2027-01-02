@@ -1,0 +1,9 @@
+# Public Webstore language and offline preview
+
+The static launch preview uses the existing vendored Registry `locales.mjs` and `locale-bundles.mjs` (no new locale or currency service). The app-owned EN/FR/ES text bundles are structurally audited with that runtime, and tests pin all nine canonical product names, SKUs, source English descriptions and metadata. The choice is explicit and saved only as an allowlisted browser-local value; it does not change the buyer/merchant account, country, currency or service settings.
+
+The public shell, launch descriptions, formats, categories, search, shortlist comparison and text export are translated. Search accepts local descriptions and case/accent-insensitive terms and retains original SKU/title searching. The existing published-product showcase and account interfaces are kept in English and marked accordingly; no unverified merchant product claims, price conversion or purchases are enabled. Translated metadata is not proof of the actual file language.
+
+The existing service worker continues caching exactly the two public resources (/offline.html and /icons/icon-192.png), never account/checkout HTML or API responses. Build-generated offline HTML now contains the same nine safe public metadata cards in accessible, expandable English, French and Spanish sections. No JavaScript, forms, prices, payment links, protected files or private inventory data are included. A loaded public page still supports local language switching, search and shortlist comparison without the network.
+
+Acceptance: normal Webstore test/lint/build workflow and `scripts/store-public-launch-locale-browser.mjs` against the compiled public entry point; latter needs `STORE_PLAYWRIGHT` and `STORE_CHROMIUM` set to a local test-only Playwright module and Chromium binary. No production deployment or hosted authentication validation is implied.

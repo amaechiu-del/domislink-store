@@ -1,18 +1,22 @@
+import {readCatalogJson} from '../../../shared/public-catalog-contract.mjs'
 export const ssoOrigin = 'https://sso.domislink.com'
 
 export function createStoreIdentityVerifier({ clientId, tenantId, fetcher = fetch }) {
   return async function verifyIdentity(token) {
     if (!clientId || !tenantId) throw new Error('identity_not_configured')
+    if(typeof token!=='string'||!token||token.length>16384||/[\s,]/.test(token))return null
+    const signal=AbortSignal.timeout(5000)
     const response = await fetcher(ssoOrigin + '/oauth/userinfo', {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`,Accept:'application/json' },
+      credentials:'omit',
       cache: 'no-store',
       redirect: 'manual',
-      signal: AbortSignal.timeout(5000),
+      signal,
     })
     if (response.status === 401 || response.status === 403) return null
-    if (!response.ok) throw new Error('identity_service_unavailable')
+    if (response.status!==200||response.redirected) throw new Error('identity_service_unavailable')
 
-    const { sub, aud, email, email_verified } = await response.json()
+    const { sub, aud, email, email_verified } = await readCatalogJson(response,{signal})
     if (aud !== clientId || typeof sub !== 'string' || !sub || sub.length > 255 ||
         sub.trim() !== sub || /[\u0000-\u001f\u007f]/.test(sub)) return null
     return { tenantId, buyerSubject: sub, verifiedEmail: email_verified === true ? email : null }

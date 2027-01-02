@@ -2,7 +2,7 @@ import {publicCatalogResponse} from './commerce/public-catalog.mjs'
 import { createBuyerEnrollment } from './commerce/buyer-enrollment.mjs'
 import {createCommunicationsPreflight} from './commerce/central-communications.mjs'
 import { createRegistryReader } from './commerce/central-registry.mjs'
-import { storeHealth, storeAccountReadiness,storePilotReadiness } from './commerce/store-health.mjs'
+import { storeHealth, storeAccountReadiness,storeAccountClientReadiness,storePilotReadiness } from './commerce/store-health.mjs'
 import { createStoreAuthentication, createStoreIdentityVerifier, ssoOrigin } from './commerce/central-sso.mjs'
 import { sweepStoreRefunds } from './commerce/purchase-reconciliation.mjs'
 import { createPurchaseHandler } from './commerce/purchase-http.mjs'
@@ -67,6 +67,7 @@ export function createStoreWorker(fetcher = fetch) {
       if(path==='/ready/account')return storeAccountReadiness(request,env)
       if (path === '/health' || path === '/ready') return storeHealth(request, env)
       if(path==='/v1/store/public-catalog')return publicCatalogResponse(request,env)
+      if(path==='/v1/store/account-readiness')return storeAccountClientReadiness(request,env)
       const db = env.STORE_DB
       if(path==='/v1/store/enrollment') return createBuyerEnrollment({
         db, enabled:env.STORE_BUYER_ENROLLMENT_ENABLED==='true',

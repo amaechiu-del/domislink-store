@@ -1,3 +1,4 @@
+import {ACCOUNT_READINESS_PATH,validStoreClientId} from '../../../shared/store-account-gateway.mjs'
 const issuer = 'https://sso.domislink.com'
 const pendingKey = 'domislink-store-pkce'
 const callback = () => new URL('/account', window.location.origin).href
@@ -29,7 +30,22 @@ function base64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
+export async function verifyAccountReadiness(clientId) {
+ const unavailable='Store account service is not connected. Please try again later.'
+ if(!validStoreClientId(clientId))throw new Error(unavailable)
+ try{
+  const response=await fetch(new URL(ACCOUNT_READINESS_PATH+'?'+new URLSearchParams({client_id:clientId}),window.location.origin),{
+   method:'GET',credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000),
+  })
+  if(response.status!==200||response.redirected||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type')??''))throw Error()
+  const data=await response.json()
+  if(data?.status!=='ready'||data.scope!=='account_configuration'||data.client_match!==true||data.hosted_signin_verified!==false)throw Error()
+  return true
+ }catch{throw new Error(unavailable)}
+}
 export async function beginStoreSignIn(clientId) {
+  // Configuration preflight prevents redirection from an unavailable static account.
+  await verifyAccountReadiness(clientId)
   carryStoreReferral(new URL(window.location.href).searchParams,sessionStorage)
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const state = base64url(crypto.getRandomValues(new Uint8Array(32)))

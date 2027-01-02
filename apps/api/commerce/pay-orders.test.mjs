@@ -184,7 +184,11 @@ test('only the original buyer can obtain an entitlement after a verified payment
 test('legacy buyerless orders cannot be claimed', async t => {
   const { db, sql, verify } = await downloadFixture(t)
   sql.exec('UPDATE central_pay_orders SET buyer_subject = NULL')
-  await verify()
+  await assert.rejects(verify(), /order_not_bound/)
+  // Internal historical reconciliation may retain a verified buyerless
+  // purchase, but a buyer-scoped request cannot claim it.
+  await recordVerifiedPurchase(db,{async paymentStatus(){return {payment:succeededPayment}}},
+    {tenantId:request.tenantId,orderId:request.orderId})
   await assert.rejects(createPayOrder(db, request), /order_conflict/)
   await assert.rejects(grantPurchaseEntitlement(db, request), /download_unavailable/)
 })

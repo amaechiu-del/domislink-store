@@ -1,6 +1,7 @@
 import {progressColumns,validateResellerProgress} from '../../../shared/store-reseller-progress.mjs'
 import {reconciliationCsv} from '../../../shared/store-reconciliation-export.mjs'
 import StoreResellerCuration from './StoreResellerCuration.jsx'
+import StoreResellerShare from './StoreResellerShare.jsx'
 import {useState} from 'react'
 import {validStoreReferral} from './store-session'
 export default function StoreReseller({busy,run,read,sandboxCheckout,finance,policyOwner,publicCatalog}){
@@ -53,7 +54,8 @@ export default function StoreReseller({busy,run,read,sandboxCheckout,finance,pol
  {!statusChecked&&<p>Check your enrollment status before applying or sharing a storefront.</p>}
  {statusChecked&&!agent&&<form onSubmit={e=>{e.preventDefault();run(enroll)}}><label>Storefront name <input value={slug} maxLength={40} onChange={e=>setSlug(e.target.value)}/></label><button disabled={busy}>Apply</button></form>}
  {agent&&<p>Status: {agent.state}</p>}
- {agent?.state==='approved'&&<p>Share storefront: <a href={'/?'+new URLSearchParams({agent:agent.slug})+'#published'}>{new URL('/?'+new URLSearchParams({agent:agent.slug})+'#published',window.location.origin).href}</a></p>}
+ {agent?.state==='approved'&&publicCatalog&&<StoreResellerShare key={agent.slug} slug={agent.slug} busy={busy} run={run} read={read}/>}
+ {agent?.state==='approved'&&!publicCatalog&&<p>Storefront sharing is unavailable until the public catalog service is connected.</p>}
  {agent?.state==='approved'&&publicCatalog&&<StoreResellerCuration busy={busy} run={run} read={read}/>}
  {agent?.state==='approved'&&sandboxCheckout&&finance&&<section aria-labelledby="referral-progress-title"><h3 id="referral-progress-title">My referral status</h3>
  <p>Counts of admitted sandbox checkouts only, as last recorded locally. No unstarted quotes, buyer details, actual income, or payout. Review counts do not verify payment; refund status may change after reconciliation.</p>
