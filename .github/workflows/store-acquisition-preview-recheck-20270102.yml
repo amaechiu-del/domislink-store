@@ -1,0 +1,30 @@
+name: Webstore existing acquisition preview read-only acceptance
+on:
+  push:
+    branches: [review/webstore-acquisition-20270102]
+    paths: ['.github/workflows/store-acquisition-preview-recheck-20270102.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'amaechiu-del/domislink-store' && github.ref == 'refs/heads/review/webstore-acquisition-20270102' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run lint
+      - run: npm run build
+      - name: Read existing deployment metadata and verify exact hosted preview without uploading
+        env:
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+        run: node scripts/recheck-store-acquisition-preview.mjs
