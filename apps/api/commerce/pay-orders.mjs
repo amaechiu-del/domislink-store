@@ -1,3 +1,4 @@
+import {orderSnapshotSelect,orderSnapshotWhere,orderSnapshotArgs} from './order-snapshot.mjs'
 import {eligiblePublicSelection,publicSelectionArgs,validPublicProductId} from './public-product-handoff.mjs'
 import {isServiceCandidate} from '../../../shared/store-service-products.mjs'
 import {validResellerSlug} from './reseller-storefronts.mjs'
@@ -57,12 +58,13 @@ export async function createPayOrder(db, { tenantId, orderId, sku, countryCode, 
 
 // Reconcile through the server-side Pay SDK using the authenticated tenant.
 // This records the verified purchase. Download authorization is a separate concern.
-export async function recordVerifiedPurchase(db, sdk, { tenantId, orderId }) {
+export async function recordVerifiedPurchase(db, sdk, { tenantId, orderId, buyerSubject }) {
   const order = await db.prepare(`
-    SELECT central_intent_id, amount_minor, currency FROM central_pay_orders
-    WHERE tenant_id = ? AND order_id = ?
+    SELECT orders.central_intent_id, ${orderSnapshotSelect} FROM central_pay_orders AS orders
+    WHERE orders.tenant_id = ? AND orders.order_id = ?
   `).bind(tenantId, orderId).first()
-  if (!order?.central_intent_id) throw new Error('order_not_bound')
+  if (!order?.central_intent_id || order.cancelled_at !== null ||
+      (buyerSubject !== undefined && order.buyer_subject !== buyerSubject)) throw new Error('order_not_bound')
 
   const { payment } = await sdk.paymentStatus(order.central_intent_id)
   if (payment?.id !== order.central_intent_id || payment.status !== 'succeeded' ||
@@ -70,25 +72,28 @@ export async function recordVerifiedPurchase(db, sdk, { tenantId, orderId }) {
     throw new Error('payment_not_verified')
   }
 
-  // Match the verified snapshot again in the write to guard against concurrent changes.
+  // Match the exact purchased SKU, product, buyer, attribution and commercial
+  // snapshot again in both the write and readback. A matching payment amount
+  // alone must never create a purchase for a replacement product or buyer.
+  const snapshot=orderSnapshotArgs(tenantId,orderId,order)
   await db.prepare(`
     INSERT INTO store_verified_purchases (tenant_id, order_id, intent_id, sku, amount_minor, currency)
-    SELECT tenant_id, order_id, central_intent_id, sku, amount_minor, currency
-    FROM central_pay_orders WHERE tenant_id = ? AND order_id = ?
-      AND central_intent_id = ? AND amount_minor = ? AND currency = ?
+    SELECT orders.tenant_id, orders.order_id, orders.central_intent_id, orders.sku, orders.amount_minor, orders.currency
+    FROM central_pay_orders AS orders WHERE ${orderSnapshotWhere}
+      AND orders.central_intent_id = ?
     ON CONFLICT (tenant_id, order_id) DO NOTHING
-  `).bind(tenantId, orderId, payment.id, payment.amount_minor, payment.currency).run()
+  `).bind(...snapshot,payment.id).run()
 
   const purchase = await db.prepare(`
     SELECT purchase.order_id, purchase.intent_id, purchase.sku, purchase.amount_minor,
       purchase.currency, purchase.verified_at
     FROM store_verified_purchases AS purchase
     JOIN central_pay_orders AS orders USING (tenant_id, order_id)
-    WHERE purchase.tenant_id = ? AND purchase.order_id = ?
+    WHERE ${orderSnapshotWhere}
       AND purchase.intent_id = ? AND purchase.amount_minor = ? AND purchase.currency = ?
       AND orders.central_intent_id = purchase.intent_id AND orders.sku = purchase.sku
       AND orders.amount_minor = purchase.amount_minor AND orders.currency = purchase.currency
-  `).bind(tenantId, orderId, payment.id, payment.amount_minor, payment.currency).first()
+  `).bind(...snapshot,payment.id,payment.amount_minor,payment.currency).first()
   if (!purchase) throw new Error('purchase_binding_conflict')
   return purchase
 }
