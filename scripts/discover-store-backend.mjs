@@ -40,6 +40,31 @@ async function list(read,path){
  throw Error('Incomplete paginated inventory')
 }
 const status=e=>Number.isInteger(e?.status)?'http_'+e.status:'unavailable'
+async function visibleWorkers(read,root){
+ // The current Workers API returns immutable id AND script name, and is
+ // paginated. Do not use its UUID as the legacy settings route script name.
+ // The deprecated scripts list does not document page/per_page parameters;
+ // treating it as paginated can repeat a large account's full inventory.
+ try{
+  const rows=await list(read,root+'/workers/workers')
+  const names=rows.map(row=>row.name)
+  if(names.some(w=>!name.test(w??''))||new Set(names).size!==names.length)throw Error('Invalid modern Worker inventory')
+  return {source:'modern',workers:names.map(id=>({id}))}
+ }catch(modernError){
+  try{
+   const result=await read(root+'/workers/scripts')
+   if(!Array.isArray(result.result)||result.result.some(x=>!name.test(x.id??''))||new Set(result.result.map(x=>x.id)).size!==result.result.length||
+      (Number.isInteger(result.result_info?.total_count)&&result.result_info.total_count>result.result.length)||
+      (Number.isInteger(result.result_info?.total_pages)&&result.result_info.total_pages>1))throw Error('Invalid legacy Worker inventory')
+   return {source:'legacy_single_response',workers:result.result,modern_status:status(modernError)}
+  }catch(legacyError){
+   const err=new Error('Worker inventory unavailable')
+   err.modern_status=status(modernError)
+   err.legacy_status=status(legacyError)
+   throw err
+  }
+ }
+}
 function gateway(project,environment){
  const p=project?.deployment_configs?.[environment]
  if(!p)return {state:'unknown',service:null}
@@ -115,7 +140,10 @@ export async function discoverStoreBackend({token,migrations,includeLedger=false
    entry.pages={status:'project_matched',production:gateway(project,'production'),preview:gateway(project,'preview')}
   }catch(e){entry.pages.status=status(e)}
   try{
-   const workers=await list(read,root+'/workers/scripts')
+   const inventory=inspectAllBindings?await visibleWorkers(read,root):{workers:await list(read,root+'/workers/scripts')}
+   const {workers}=inventory
+   if(inventory.source)entry.worker_inventory_source=inventory.source
+   if(inventory.modern_status)entry.modern_inventory_status=inventory.modern_status
    if(workers.some(x=>!name.test(x.id??''))||new Set(workers.map(x=>x.id)).size!==workers.length)throw Error('Invalid Worker inventory')
    const bound=[entry.pages.production?.service,entry.pages.preview?.service].filter(Boolean)
    const candidates=workers.map(x=>x.id).filter(w=>storeName.test(w)||bound.includes(w))
@@ -138,7 +166,11 @@ export async function discoverStoreBackend({token,migrations,includeLedger=false
      if(evidence.store_binding_signature===undefined)entry.unverified_binding_count++
     }
    }else for(const worker of candidates)entry.candidates.push(await inspectWorker(read,root,worker,migrations,includeLedger))
-  }catch(e){entry.worker_scan=status(e)}
+  }catch(e){
+   entry.worker_scan=status(e)
+   if(e.modern_status)entry.modern_inventory_status=e.modern_status
+   if(e.legacy_status)entry.legacy_inventory_status=e.legacy_status
+  }
   if(inspectAllBindings){
    // Metadata only. A first-page inventory does not establish complete scope
    // or authorize operating an unbound database or bucket.

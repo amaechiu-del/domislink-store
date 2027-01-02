@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   inspect:
-    if: github.repository == 'amaechiu-del/domislink-store' && github.event.before == 'f3fdc42b609cac02e4da42786eac138df1b6ed52' && github.ref == 'refs/heads/review/webstore-commercial-backend-discovery' && github.run_attempt == 1
+    if: github.repository == 'amaechiu-del/domislink-store' && github.event.before == 'aab57664e5066a262bfcbe5a9b04d6b9a2bf74c5' && github.ref == 'refs/heads/review/webstore-commercial-backend-discovery' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - name: Check exact review parent and read-only change set
         run: |
-          test "$(git rev-parse HEAD^)" = f3fdc42b609cac02e4da42786eac138df1b6ed52
+          test "$(git rev-parse HEAD^)" = aab57664e5066a262bfcbe5a9b04d6b9a2bf74c5
           test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/store-live-backend-read-only-20270102.yml scripts/check-live-commercial-backend.mjs scripts/discover-store-backend.mjs scripts/discover-store-backend.test.mjs)"
       - uses: actions/setup-node@v4
         with:

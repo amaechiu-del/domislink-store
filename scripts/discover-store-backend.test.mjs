@@ -108,7 +108,8 @@ test('all-binding scan checks differently named Workers, reports unknown setting
   assert.equal(options.method,'GET')
   if(p.endsWith('/accounts'))return ok([{id:A}])
   if(p.endsWith('/pages/projects/domislink-store'))return new Response('',{status:403})
-  if(p.endsWith('/workers/scripts'))return ok([{id:'gateway'},{id:'other'},{id:'unknown'}])
+  if(p.endsWith('/workers/workers'))return ok([{id:'uuid-1',name:'gateway'},{id:'uuid-2',name:'other'},{id:'uuid-3',name:'unknown'}])
+  if(p.endsWith('/workers/scripts'))assert.fail('Modern inventory should succeed without legacy fallback')
   if(p.endsWith('/gateway/settings'))return ok({bindings})
   if(p.endsWith('/other/settings'))return ok({bindings:[{name:'OTHER',type:'plain_text',text:'private'}]})
   if(p.endsWith('/unknown/settings'))return new Response('',{status:403})
@@ -122,6 +123,7 @@ test('all-binding scan checks differently named Workers, reports unknown setting
  const r=await discoverStoreBackend({token:'fixture-token',migrations,inspectAllBindings:true},f)
  const a=r.accounts[0]
  assert.equal(a.worker_scan,'all_visible_worker_bindings')
+ assert.equal(a.worker_inventory_source,'modern')
  assert.equal(a.uninspected_worker_count,0)
  assert.equal(a.non_store_binding_count,1)
  assert.equal(a.unverified_binding_count,1)
@@ -132,4 +134,28 @@ test('all-binding scan checks differently named Workers, reports unknown setting
  assert.equal(a.r2_inventory.store_name_count,1)
  assert.equal(r.activation_authorized,false)
  assert.doesNotMatch(JSON.stringify(r),/must-not-appear|other-db|store-assets/)
+})
+test('legacy Worker listing is fetched once for a large account when modern inventory is unavailable',async()=>{
+ const calls=[]
+ const rows=Array.from({length:51},(_,i)=>({id:'worker-'+i}))
+ const f=async(url,opts)=>{
+  const u=new URL(url),p=u.pathname
+  calls.push(u)
+  assert.equal(opts.method,'GET')
+  if(p.endsWith('/accounts'))return ok([{id:A}])
+  if(p.endsWith('/pages/projects/domislink-store'))return new Response('',{status:403})
+  if(p.endsWith('/workers/workers'))return new Response('',{status:403})
+  if(p.endsWith('/workers/scripts')){assert.equal(u.search,'');return ok(rows)}
+  if(p.endsWith('/settings'))return ok({bindings:[]})
+  if(p.endsWith('/d1/database'))return ok([])
+  if(p.endsWith('/r2/buckets'))return ok({buckets:[]})
+  assert.fail('Unexpected request')
+ }
+ const r=await discoverStoreBackend({token:'fixture-token',migrations,inspectAllBindings:true},f)
+ const a=r.accounts[0]
+ assert.equal(a.worker_inventory_source,'legacy_single_response')
+ assert.equal(a.modern_inventory_status,'http_403')
+ assert.equal(a.worker_count,51);assert.equal(a.non_store_binding_count,51)
+ assert.equal(calls.filter(u=>u.pathname.endsWith('/workers/scripts')).length,1)
+ assert.equal(a.candidates.length,0)
 })

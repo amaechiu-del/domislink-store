@@ -56,6 +56,9 @@ export function sanitizeDiscovery(report){
   accounts:report.accounts.map(a=>({
    pages_status:status(a.pages?.status),
    worker_scan:status(a.worker_scan),
+   worker_inventory_source:['modern','legacy_single_response'].includes(a.worker_inventory_source)?a.worker_inventory_source:null,
+   modern_inventory_status:status(a.modern_inventory_status),
+   legacy_inventory_status:status(a.legacy_inventory_status),
    worker_count:count(a.worker_count),
    uninspected_worker_count:count(a.uninspected_worker_count),
    non_store_binding_count:count(a.non_store_binding_count),
@@ -100,7 +103,7 @@ export async function checkLive({pagesToken,workersToken,migrations},fetcher=fet
  return {read_only:true,production_project:p,domain,rollback,primary_pages_credential_scope:{workers,d1,r2},scoped_backend_discovery:discovery,public:{root_http,gateway:public_gateway},backup_verified:false,release_accepted:false,mutations:0}
 }
 async function main(){
- if(process.env.GITHUB_REPOSITORY!==repository||process.env.GITHUB_REF!=='refs/heads/'+branch||process.env.GITHUB_EVENT_NAME!=='push'||process.env.GITHUB_RUN_ATTEMPT!=='1'||process.env.EVENT_BEFORE!=='f3fdc42b609cac02e4da42786eac138df1b6ed52')throw Error('Read-only workflow guard')
+ if(process.env.GITHUB_REPOSITORY!==repository||process.env.GITHUB_REF!=='refs/heads/'+branch||process.env.GITHUB_EVENT_NAME!=='push'||process.env.GITHUB_RUN_ATTEMPT!=='1'||process.env.EVENT_BEFORE!=='aab57664e5066a262bfcbe5a9b04d6b9a2bf74c5')throw Error('Read-only workflow guard')
  const migrations=(await readdir(new URL('../apps/api/migrations/',import.meta.url))).filter(x=>x.endsWith('.sql'))
  const result=await checkLive({pagesToken:process.env.STORE_PAGES_PREVIEW_TOKEN,workersToken:process.env.STORE_WORKERS_READ_TOKEN,migrations})
  console.log('LIVE_BACKEND_EVIDENCE '+JSON.stringify(result))
