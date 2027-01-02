@@ -15,6 +15,13 @@ const {source:code,version}=renderOfflineWorker(workerTemplate,offlineHtml,iconB
 test('offline collection derives all nine public unpublished packs without pricing or entitlement data',()=>{
  for(const item of launchCollection){assert.ok(offlineHtml.includes(item.sku));assert.equal(item.status,'unpublished')}
  assert.equal((offlineHtml.match(/Not for sale/g)||[]).length,9)
+ assert.equal((offlineHtml.match(/Non disponible à la vente/g)||[]).length,9)
+ assert.equal((offlineHtml.match(/No está a la venta/g)||[]).length,9)
+ assert.equal((offlineHtml.match(/class="offline-language"/g)||[]).length,3)
+ assert.match(offlineHtml,/<details class="offline-language" lang="fr"><summary>Français<\/summary>/)
+ assert.match(offlineHtml,/<details class="offline-language" lang="es"><summary>Español<\/summary>/)
+ assert.match(offlineHtml,/Cuatro plantillas XLSX editables/)
+ assert.doesNotMatch(offlineHtml,/<script|<form|javascript:/i)
  assert.doesNotMatch(offlineHtml,/DL-AV-PPL-001|href="\/account"|paystack|amount_minor|object_key/)
  assert.throws(()=>renderOfflineCollection(offlineTemplate,[{...launchCollection[0],status:'published'}]))
  assert.match(renderOfflineCollection(offlineTemplate,[{...launchCollection[0],title:'<script>bad</script>'}]),/&lt;script&gt;bad/)

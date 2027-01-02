@@ -1,3 +1,4 @@
+import {localizedLaunchPack,launchTranslator} from './launch-locales.js'
 // Metadata from the nine completed, locally verified product packs.
 // This is a launch preview, not Store inventory, pricing or entitlement data.
 export const launchCollection=Object.freeze([
@@ -12,10 +13,15 @@ export const launchCollection=Object.freeze([
  Object.freeze({sku:'DL-BIZ-MKT-059',title:'DomisLink Marketplace Merchant Starter Kit',category:'Operations',description:'A starter kit to help merchants prepare and organize their marketplace activity.',format:'Digital starter kit',artwork:'merchant',mark:'MKT',status:'unpublished'}),
 ])
 export const launchCategories=Object.freeze(['All','Finance','Planning','Operations','Marketing','Administration'])
-export function filterLaunchCollection(category,query=''){
- const term=query.trim().toLowerCase()
- return launchCollection.filter(item=>(category==='All'||item.category===category)&&
-  (!term||[item.sku,item.title,item.category,item.description].join(' ').toLowerCase().includes(term)))
+const normalizedSearch=value=>String(value).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+export function filterLaunchCollection(category,query='',locale='en'){
+ const terms=normalizedSearch(query).split(/\s+/).filter(Boolean)
+ return launchCollection.filter(item=>{
+  if(category!=='All'&&item.category!==category)return false
+  const local=localizedLaunchPack(item,locale)
+  const haystack=normalizedSearch([item.sku,item.title,item.category,item.description,item.format,local.category,local.description,local.format].join(' '))
+  return terms.every(term=>haystack.includes(term))
+ })
 }
 
 export const LAUNCH_SHORTLIST_KEY='domislink.webstore.launch-shortlist.v1'
@@ -54,19 +60,20 @@ export function launchPackLink(sku){
 }
 
 
-export function formatLaunchComparison(value){
- const items=normalizeLaunchShortlist(value).map(sku=>launchCollection.find(item=>item.sku===sku))
+export function formatLaunchComparison(value,locale='en'){
+ const items=normalizeLaunchShortlist(value).map(sku=>localizedLaunchPack(launchCollection.find(item=>item.sku===sku),locale))
  if(!items.length)return ''
+ const t=launchTranslator(locale)
  return [
-  'DomisLink Webstore — launch pack comparison',
-  'UNPUBLISHED PREVIEW ONLY — not for sale. This is not an order, price quote, stock record or download entitlement.',
+  t('summaryTitle'),
+  t('summaryDisclaimer'),
   ...items.map(item=>[
    item.title,
-   'SKU: '+item.sku,
-   'Category: '+item.category,
-   'Format: '+item.format,
-   'Contents: '+item.description,
-   'Public preview: '+launchPackLink(item.sku)
+   t('sku')+': '+item.sku,
+   t('category')+': '+item.category,
+   t('format')+': '+item.format,
+   t('summaryContents')+': '+item.description,
+   t('summaryPreview')+': '+launchPackLink(item.sku)
   ].join('\n'))
  ].join('\n\n')
 }
