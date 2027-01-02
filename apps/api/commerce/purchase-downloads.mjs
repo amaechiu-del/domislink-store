@@ -94,8 +94,11 @@ export async function listPurchaseDownloads(db, { tenantId, buyerSubject }, afte
     SELECT grant_row.order_id, purchase.sku, purchase.verified_at, grant_row.filename
     FROM store_purchase_entitlements AS grant_row
     JOIN store_verified_purchases AS purchase USING (tenant_id, order_id)
+    JOIN central_pay_orders AS orders USING (tenant_id, order_id)
     WHERE grant_row.tenant_id = ? AND grant_row.buyer_subject = ? AND grant_row.revoked_at IS NULL AND purchase.refunded_at IS NULL
-      AND UPPER(purchase.sku) NOT IN (${serviceMarks}) AND grant_row.order_id > ?
+      AND orders.buyer_subject=grant_row.buyer_subject AND purchase.intent_id=orders.central_intent_id
+      AND purchase.sku=orders.sku AND purchase.amount_minor=orders.amount_minor AND purchase.currency=orders.currency
+      AND UPPER(orders.sku) NOT IN (${serviceMarks}) AND grant_row.order_id > ?
     ORDER BY grant_row.order_id LIMIT ?
   `).bind(tenantId, buyerSubject,...serviceSkus, after, pageSize + 1).all()
   const items = results.slice(0, pageSize)

@@ -1718,3 +1718,77 @@ test('public product handoff uses exact reviewed file listing and atomically rec
  assert.equal((await call('orders/'+crypto.randomUUID(),'buyer-a','PUT',quote)).status,404)
  assert.equal(sql.prepare('SELECT COUNT(*) n FROM central_pay_orders').get().n,1)
 })
+
+
+test('purchase library hides an otherwise active grant if the order or payment snapshot no longer matches', async t => {
+  const { db, sql, verify } = await downloadFixture(t)
+  await verify()
+  await grantPurchaseEntitlement(db, request)
+  const handle = createPurchaseHandler({
+    db,
+    authenticate: async () => request,
+    pay: { paymentStatus() { assert.fail('library must never contact Pay') } },
+    files: { get() { assert.fail('library must never read R2') } },
+  })
+  const list = async () => {
+    const response = await handle(new Request('https://store.example/v1/store/purchases', {
+      headers: { Authorization: 'Bearer fixture' },
+    }))
+    assert.equal(response.status, 200)
+    return (await response.json()).items
+  }
+  assert.equal((await list()).length, 1)
+  for (const [column, altered, original] of [
+    ['buyer_subject','buyer-b','buyer-a'],
+    ['central_intent_id','other-intent','pay-intent'],
+    ['sku','other-sku','demo'],
+    ['amount_minor',3000,2500],
+    ['currency','USD','NGN'],
+  ]) {
+    sql.prepare('UPDATE central_pay_orders SET '+column+'=?').run(altered)
+    assert.deepEqual(await list(), [], column+' mismatch')
+    sql.prepare('UPDATE central_pay_orders SET '+column+'=?').run(original)
+    assert.equal((await list()).length, 1)
+  }
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM store_purchase_entitlements').get().count, 1)
+})
+
+test('receipt is never released if purchase identity changes during Pay verification', async t => {
+  const { db, sql, verify } = await downloadFixture(t)
+  await verify()
+  await grantPurchaseEntitlement(db, request)
+  const receipt={receipt_id:'fixture-receipt',amount_minor:2500,currency:'NGN',
+    occurred_at:'2027-01-02T00:00:00Z',external_reference:'fixture-ref',merchant_name:'Fixture'}
+  const handle=createPurchaseHandler({
+    db,authenticate:async()=>request,
+    pay:{async paymentStatus(){
+      sql.exec("UPDATE store_verified_purchases SET sku='other-sku'")
+      return {payment:succeededPayment,receipt}
+    }},
+    files:{get(){assert.fail('receipt may not read R2')}},
+  })
+  const response=await handle(new Request('https://store.example/v1/store/orders/order-1/receipt',{
+    headers:{Authorization:'Bearer fixture'},
+  }))
+  assert.equal(response.status,409)
+  assert.equal(await response.text(),'')
+  assert.equal(sql.prepare('SELECT revoked_at FROM store_purchase_entitlements').get().revoked_at,null)
+})
+
+test('a refund cannot revoke a mismatched purchase during verification',async t=>{
+  const {db,sql,verify}=await downloadFixture(t)
+  await verify()
+  await grantPurchaseEntitlement(db,request)
+  const handle=createPurchaseHandler({
+    db,authenticate:async()=>request,
+    pay:{async paymentStatus(){
+      sql.exec("UPDATE store_verified_purchases SET sku='other-sku'")
+      return {payment:{...succeededPayment,status:'refunded'}}
+    }},
+  })
+  assert.equal((await handle(new Request('https://store.example/v1/store/orders/order-1/receipt',{
+    headers:{Authorization:'Bearer fixture'},
+  }))).status,404)
+  assert.equal(sql.prepare('SELECT refunded_at FROM store_verified_purchases').get().refunded_at,null)
+  assert.equal(sql.prepare('SELECT revoked_at FROM store_purchase_entitlements').get().revoked_at,null)
+})
