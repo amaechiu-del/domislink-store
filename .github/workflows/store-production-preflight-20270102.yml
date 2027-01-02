@@ -1,0 +1,40 @@
+name: Webstore exact read-only production release preflight
+on:
+  push:
+    branches: [review/store-hosted-gateway-readonly]
+    paths: ['scripts/inspect-store-production-release.mjs','scripts/inspect-store-production-release.test.mjs','.github/workflows/store-production-preflight-20270102.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'amaechiu-del/domislink-store'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ed7cd4fab88f6c61ac0829af8bfd4a76f1238fdf
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4f6a56cbbccbccd8e00d87a94ff036ca538fb08e
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify production preflight boundaries
+        run: node --test scripts/inspect-store-production-release.test.mjs
+      - name: Rebuild exact current and review static artifacts without secrets
+        run: |
+          ( cd baseline && test "$(git rev-parse HEAD)" = ed7cd4fab88f6c61ac0829af8bfd4a76f1238fdf && npm ci --no-audit --no-fund && npm run build )
+          ( cd candidate && test "$(git rev-parse HEAD)" = 4f6a56cbbccbccd8e00d87a94ff036ca538fb08e && npm ci --no-audit --no-fund && npm run build )
+      - name: Inspect existing project, rollback, current origin and exact reviewed preview only
+        env:
+          CLOUDFLARE_ACCOUNT_ID: '03713ca2567633c4ab85e5ab8ef47cde'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STORE_PAGES_PREVIEW_TOKEN }}
+        run: node scripts/inspect-store-production-release.mjs
