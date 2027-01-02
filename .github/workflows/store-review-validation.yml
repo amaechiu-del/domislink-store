@@ -1,7 +1,7 @@
 name: Webstore review validation
 on:
   push:
-    branches: [review/ca-com0001-0030-store]
+    branches: [review/ca-com0001-0030-store, review/webstore-commercial-batch2-browser-20270102]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -13,6 +13,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -21,10 +24,36 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npm run build
+      - name: Guard and run exact integrated public browser fixtures
+        if: github.event_name == 'push' && github.ref == 'refs/heads/review/webstore-commercial-batch2-browser-20270102'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/review/webstore-commercial-batch2-browser-20270102
+          test "$(git rev-parse HEAD^)" = 6d9e7455eb0eda0c7ec673acc512f2b7934d1334
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/store-review-validation.yml
+          git diff --exit-code 6d9e7455eb0eda0c7ec673acc512f2b7934d1334 HEAD -- . ':(exclude).github/workflows/store-review-validation.yml'
+          npm install --prefix .store-browser-ci --ignore-scripts --no-audit --no-fund --no-package-lock playwright@1.58.2
+          export STORE_PLAYWRIGHT="$PWD/.store-browser-ci/node_modules/playwright/index.mjs"
+          export STORE_CHROMIUM="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          test -f "$STORE_PLAYWRIGHT"
+          test -x "$STORE_CHROMIUM"
+          node scripts/store-public-market-browser.mjs
+          node scripts/store-comparison-summary-browser.mjs
+          node scripts/store-public-launch-locale-browser.mjs
       - run: npm run build
         env:
           VITE_STORE_OIDC_CLIENT_ID: fixture-only
           VITE_STORE_SANDBOX_CHECKOUT: 'true'
+      - name: Verify exact integrated agent account browser fixture
+        if: github.event_name == 'push' && github.ref == 'refs/heads/review/webstore-commercial-batch2-browser-20270102'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export STORE_PLAYWRIGHT="$PWD/.store-browser-ci/node_modules/playwright/index.mjs"
+          export STORE_CHROMIUM="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          node scripts/store-agent-progress-browser.mjs
+          node scripts/store-reseller-share-browser.mjs
       - run: npm audit --audit-level=high
   preview:
     needs: verify
