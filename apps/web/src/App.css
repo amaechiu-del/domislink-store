@@ -152,8 +152,8 @@
 }
 
 .eyebrow {
-  color: #738074;
-  font-size: 9px;
+  color: #526251;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: .16em;
 }
@@ -191,16 +191,16 @@
 .hero h1 em,
 .section-heading h2 em,
 .creator-banner h2 em {
-  color: #b9764e;
+  color: #805037;
   font-weight: 400;
 }
 
 .hero-copy > p {
   max-width: 375px;
   margin: 19px 0 22px;
-  color: #747c73;
-  font-size: 12px;
-  line-height: 1.9;
+  color: #526251;
+  font-size: 14px;
+  line-height: 1.7;
 }
 
 .hero-link {
@@ -406,7 +406,7 @@
 }
 
 .section-eyebrow {
-  color: #ad805e;
+  color: #805037;
 }
 
 .section-heading h2,
@@ -421,8 +421,8 @@
 .creator-banner p,
 .newsletter p {
   margin: 0;
-  color: #81877d;
-  font-size: 11px;
+  color: #536151;
+  font-size: 14px;
 }
 
 .shop-controls {
@@ -498,8 +498,8 @@
 
 .filter-label {
   margin: 5px 0 14px 11px;
-  color: #9b9d93;
-  font-size: 8px;
+  color: #536151;
+  font-size: 11px;
   letter-spacing: .13em;
 }
 
@@ -509,7 +509,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  color: #747c73;
+  color: #536151;
   background: transparent;
   border-radius: 2px;
   text-align: left;
@@ -530,15 +530,15 @@
 }
 
 .category-total {
-  color: #9a9f94;
-  font-size: 8px;
+  color: #536151;
+  font-size: 11px;
   font-weight: 400;
 }
 
 .sidebar-note {
   margin-top: 55px;
   padding: 14px 12px 11px;
-  color: #798674;
+  color: #526251;
   background: #f2f1e9;
 }
 
@@ -559,12 +559,12 @@
   margin: 0 0 13px;
   display: flex;
   justify-content: space-between;
-  color: #92968c;
-  font-size: 9px;
+  color: #536151;
+  font-size: 12px;
 }
 
 .results-line span:last-child {
-  font-size: 8px;
+  font-size: 11px;
   letter-spacing: .1em;
 }
 
@@ -804,8 +804,8 @@
 }
 
 .product-category {
-  color: #a47b5d;
-  font-size: 7px;
+  color: #805037;
+  font-size: 11px;
   letter-spacing: .1em;
   text-transform: uppercase;
 }
@@ -823,8 +823,8 @@
 
 .product-copy p {
   margin: 0;
-  color: #999c91;
-  font-size: 8px;
+  color: #536151;
+  font-size: 12px;
 }
 
 .product-price {
@@ -1019,8 +1019,8 @@
 
 .site-footer > span,
 .site-footer > a:last-child {
-  color: #959a8f;
-  font-size: 8px;
+  color: #536151;
+  font-size: 11px;
 }
 
 .notice {
@@ -1433,7 +1433,7 @@
     gap: 7px;
     padding: 0 9px;
     border: 1px solid #ebe9e1;
-    font-size: 9px;
+    font-size: 11px;
   }
 
   .category-active {
@@ -1524,6 +1524,7 @@
   }
 
   .site-footer {
+    flex-wrap: wrap;
     min-height: 64px;
     padding: 13px 5%;
     gap: 10px;
