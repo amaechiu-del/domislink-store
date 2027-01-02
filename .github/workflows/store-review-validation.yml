@@ -1,7 +1,7 @@
 name: Webstore review validation
 on:
   push:
-    branches: [review/ca-com0001-0030-store]
+    branches: [review/ca-com0001-0030-store, review/webstore-public-launch-locale-browser-ci-20270102-v2]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -13,6 +13,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -21,6 +24,23 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npm run build
+      - name: Guard and exercise compiled multilingual public Webstore
+        if: github.event_name == 'push' && github.ref == 'refs/heads/review/webstore-public-launch-locale-browser-ci-20270102-v2'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/review/webstore-public-launch-locale-browser-ci-20270102-v2
+          test "$(git rev-parse HEAD^)" = 7a0fb011b8310519a4e72932e3f70d2db8e3942a
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/store-review-validation.yml
+          git diff --exit-code 7a0fb011b8310519a4e72932e3f70d2db8e3942a HEAD -- . ':(exclude).github/workflows/store-review-validation.yml'
+          npm install --prefix .store-browser-ci --ignore-scripts --no-audit --no-fund --no-package-lock playwright@1.58.2
+          export STORE_PLAYWRIGHT="$PWD/.store-browser-ci/node_modules/playwright/index.mjs"
+          export STORE_CHROMIUM="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium)"
+          test -f "$STORE_PLAYWRIGHT"
+          test -x "$STORE_CHROMIUM"
+          node scripts/store-public-launch-locale-browser.mjs
+          node scripts/store-comparison-summary-browser.mjs
+          node scripts/store-public-market-browser.mjs
       - run: npm run build
         env:
           VITE_STORE_OIDC_CLIENT_ID: fixture-only
